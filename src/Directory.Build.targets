@@ -6,6 +6,7 @@
         <EntityFrameworkVersion>10.0.14</EntityFrameworkVersion>
 
         <IdentityServerVersion>4.0.0-*</IdentityServerVersion>
+
     </PropertyGroup>
 
     <ItemGroup>
