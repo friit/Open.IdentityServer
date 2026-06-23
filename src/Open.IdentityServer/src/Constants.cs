@@ -215,6 +215,7 @@ internal static class Constants
         public const string PushedAuthorizationRequest = "PushedAuthorizationRequest";
         public const string Register = "Register";
 
+
     }
 
     public static class ProtocolRoutePaths
@@ -240,9 +241,6 @@ internal static class Constants
         public const string MtlsRevocation          = MtlsPathPrefix + "/revocation";
         public const string MtlsIntrospection       = MtlsPathPrefix + "/introspect";
         public const string MtlsDeviceAuthorization = MtlsPathPrefix + "/deviceauthorization";
-            
-        public const string Register                = ConnectPathPrefix + "/register";
-
 
         public static readonly string[] CorsPaths =
         {
