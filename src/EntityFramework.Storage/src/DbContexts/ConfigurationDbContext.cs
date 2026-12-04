@@ -122,16 +122,6 @@ public class ConfigurationDbContext<TContext> : DbContext, IConfigurationDbConte
         base.OnModelCreating(modelBuilder);
     }
     
-    //Schema compatibility, placeholders unused
-    
-    /// <summary>
-    /// Gets or sets the identity providers.
-    /// </summary>
-    /// <value>
-    /// The identity providers.
-    /// </value>
-    public DbSet<IdentityServerIdentityProvider> IdentityProviders { get; set; }
-    
     /// <summary>
     /// Saves the changes.
     /// </summary>
