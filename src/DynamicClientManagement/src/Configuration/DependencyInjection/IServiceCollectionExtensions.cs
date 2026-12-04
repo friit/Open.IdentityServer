@@ -42,6 +42,7 @@ public static class IServiceCollectionExtensions
         serviceCollection.TryAddSingleton<IClientStore>(serviceProvider =>
             new InMemoryDynamicClientStore(serviceProvider.GetRequiredService<ICollection<Client>>()));
         serviceCollection.TryAddSingleton<IDynamicClientManagementStore, InMemoryDynamicClientManagementStore>();
+        serviceCollection.TryAddSingleton<IDynamicClientManagementTokenStore, InMemoryDynamicClientManagementTokenStore>();
         serviceCollection.TryAddScoped<IDynamicClientManagementRequestParser, DefaultDynamicClientManagementRequestParser>();
         serviceCollection.TryAddScoped<IDynamicClientManagementValidator, DefaultDynamicClientManagementValidator>();
         serviceCollection.TryAddScoped<IDynamicClientManagementService, DynamicClientManagementService>();

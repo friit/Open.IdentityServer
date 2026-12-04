@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.Stores;
 using Open.IdentityServer.EntityFramework.Interfaces;
+using Open.IdentityServer.Services;
 using ClientEntity = Open.IdentityServer.EntityFramework.Entities.Client;
 using ModelClient = Open.IdentityServer.Models.Client;
 
@@ -91,7 +92,7 @@ public class DynamicClientManagementStoreTests
 
     private static DynamicClientManagementStore CreateSubject(IConfigurationDbContext context)
     {
-        return new DynamicClientManagementStore(context, NullLogger<DynamicClientManagementStore>.Instance);
+        return new DynamicClientManagementStore(context,  Mock.Of<ITelemetryService>(), NullLogger<DynamicClientManagementStore>.Instance);
     }
 
     private static Mock<IConfigurationDbContext> CreateContext(DbSet<ClientEntity> clients)

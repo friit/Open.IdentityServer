@@ -8,7 +8,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\..\DynamicClientManagement\src\Open.IdentityServer.DynamicClientManagement.csproj" />
-      <ProjectReference Include="..\..\EntityFramework\src\Open.IdentityServer.EntityFramework.csproj" />
+      <ProjectReference Include="..\..\EntityFramework.Storage\src\Open.IdentityServer.EntityFramework.Storage.csproj" />
     </ItemGroup>
 
   
