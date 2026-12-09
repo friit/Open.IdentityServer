@@ -10,5 +10,5 @@ public sealed class GetRequestParseResult
     /// <summary>
     /// Gets the access token extracted from the request.
     /// </summary>
-    public string Token { get; init; }
+    public string? Token { get; init; }
 }

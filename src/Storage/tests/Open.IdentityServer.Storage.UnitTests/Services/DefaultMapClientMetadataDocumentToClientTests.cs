@@ -47,6 +47,93 @@ public class DefaultClientMetadataMapperTests
     {
         return new DefaultClientMetadataMapper();
     }
+
+    [Fact]
+    public void map_client_should_return_metadata_from_storage_properties()
+    {
+        var client = _subject.Map(new ClientMetadataDocument
+        {
+            TokenEndpointAuthMethod = "none",
+            RedirectUris = ["https://client.test/callback"],
+            Contacts = ["admin@client.test"],
+            PolicyUri = "https://client.test/policy",
+            TermsOfServiceUri = "https://client.test/terms",
+            SoftwareId = "application",
+            SoftwareVersion = "1.0",
+            Scope = "openid profile",
+            AdditionalMetadata = new()
+            {
+                ["custom"] = JsonSerializer.SerializeToElement(new { flag = true }),
+                ["enabled"] = JsonSerializer.SerializeToElement(false),
+                ["client_id"] = JsonSerializer.SerializeToElement("custom-client-id")
+            }
+        });
+        client.PairWiseSubjectSalt = "internal-salt";
+
+        var result = _subject.Map(client);
+
+        result.RedirectUris.Should().Equal("https://client.test/callback");
+        result.Contacts.Should().Equal("admin@client.test");
+        result.PolicyUri.Should().Be("https://client.test/policy");
+        result.TermsOfServiceUri.Should().Be("https://client.test/terms");
+        result.SoftwareId.Should().Be("application");
+        result.SoftwareVersion.Should().Be("1.0");
+        result.Scope.Should().Be("openid profile");
+        result.TokenEndpointAuthMethod.Should().Be("none");
+        result.Enabled.Should().BeTrue();
+        result.PairwiseSubjectSalt.Should().BeNull();
+        result.AdditionalMetadata.Should().ContainSingle();
+        result.AdditionalMetadata!["custom"].GetProperty("flag").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public void map_client_projects_only_public_keys_from_stored_secrets()
+    {
+        var client = new Client { ClientId = "client-id" };
+        var properties = new ClientPropertyAccessor(client);
+        properties.SetAdditionalMetadata("dcm_token_hash", JsonSerializer.Serialize("stored-hash"));
+        properties.SetAdditionalMetadata("registration_access_token", JsonSerializer.Serialize("stored-token"));
+        client.ClientSecrets.Add(new Secret("""{"kty":"RSA","n":"public","e":"AQAB","d":"private"}""")
+        {
+            Type = JsonWebKeySecretType
+        });
+        client.ClientSecrets.Add(new Secret("""{"kty":"oct","k":"symmetric"}""")
+        {
+            Type = JsonWebKeySecretType
+        });
+        client.ClientSecrets.Add(new Secret("hashed-secret"));
+
+        var result = JsonSerializer.SerializeToElement(_subject.Map(client));
+
+        result.TryGetProperty("client_id", out _).Should().BeFalse();
+        result.GetProperty("token_endpoint_auth_method").GetString().Should().Be("private_key_jwt");
+        result.TryGetProperty("dcm_token_hash", out _).Should().BeFalse();
+        result.TryGetProperty("registration_access_token", out _).Should().BeFalse();
+        result.TryGetProperty("client_secret", out _).Should().BeFalse();
+        var keys = result.GetProperty("jwks").GetProperty("keys");
+        keys.GetArrayLength().Should().Be(1);
+        keys[0].GetProperty("n").GetString().Should().Be("public");
+        keys[0].TryGetProperty("d", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void map_client_does_not_read_legacy_properties()
+    {
+        var client = new Client { ClientId = "client-id" };
+        client.Properties["__dcm_property:token_endpoint_auth_method"] = "client_secret_post";
+        client.Properties["__dcm_property:jwks_uri"] = "https://client.test/jwks";
+        client.Properties["__dcm_property:jwks"] = """{"keys":[{"kty":"RSA","n":"old","e":"AQAB"}]}""";
+        client.Properties["__dcm_property:tos_uri"] = "https://client.test/terms";
+        client.Properties["__dcm_property:custom"] = """["first", 2]""";
+
+        var result = _subject.Map(client);
+
+        result.TokenEndpointAuthMethod.Should().Be("client_secret_basic");
+        result.JsonWebKeySetUri.Should().BeNull();
+        result.JsonWebKeySet.Should().BeNull();
+        result.TermsOfServiceUri.Should().BeNull();
+        result.AdditionalMetadata.Should().BeNull();
+    }
     
     [Fact]
     public void register_when_auth_method_is_client_secret_basic_should_not_issue_shared_secret()

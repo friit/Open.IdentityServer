@@ -2,8 +2,8 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Net;
-using System.Reflection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Extensions.Logging;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Generators;
@@ -12,7 +12,6 @@ using Open.IdentityServer.DynamicClientManagement.Parser;
 using Open.IdentityServer.DynamicClientManagement.Services;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.DynamicClientManagement.Validation;
-using Open.IdentityServer.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.Endpoints;
 
@@ -26,6 +25,7 @@ public class RegisterEndpoint
     private readonly IDynamicClientManagementValidator _validator;
     private readonly IDynamicClientManagementService _service;
     private readonly IDynamicClientManagementResponseGenerator _responseGenerator;
+    private readonly IDynamicClientManagementTokenStore _tokenStore;
     private readonly ILogger<RegisterEndpoint> _logger;
 
     /// <summary>
@@ -35,6 +35,8 @@ public class RegisterEndpoint
     /// <param name="validator">Validates parsed registration requests.</param>
     /// <param name="service">Performs client registration.</param>
     /// <param name="responseGenerator">Creates the registration response payload.</param>
+    /// <param name="clientStore">Looks up stored clients.</param>
+    /// <param name="tokenStore">Stores registration access tokens.</param>
     /// <param name="logger">The logger used to write diagnostic messages.</param>
     public RegisterEndpoint(
         IDynamicClientManagementRequestParser registrationRequestParser,
@@ -42,12 +44,14 @@ public class RegisterEndpoint
         IDynamicClientManagementService service,
         IDynamicClientManagementResponseGenerator responseGenerator,
         IDynamicClientManagementStore clientStore,
+        IDynamicClientManagementTokenStore tokenStore,
         ILogger<RegisterEndpoint> logger)
     {
         _registrationRequestParser = registrationRequestParser;
         _service = service;
         _clientStore = clientStore;
         _responseGenerator = responseGenerator;
+        _tokenStore = tokenStore;
         _validator = validator;
         _logger = logger;
     }
@@ -74,49 +78,59 @@ public class RegisterEndpoint
         }
         
         var request = await _registrationRequestParser.ParseGetRequestAsync(context, clientId, context.RequestAborted);
-
         if (string.IsNullOrWhiteSpace(request.Token))
         {
-            _logger.LogError("Missing bearer token for register endpoint");
-            await WriteErrorResultAsync(
-                context,
-                Constants.RegisterErrors.MissingBearerToken,
-                "Dynamic Client Management Bearer token is required for GET requests."
-            );
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers.Pragma = "no-cache";
             return;
         }
-        
-        var client = await _clientStore.FindClientByIdAsync(request.ClientId);
-        if(client == null)
+
+        if (!await _validator.ValidateTokenAsync(clientId, request.Token, context.RequestAborted))
         {
-            _logger.LogWarning("Invalid client id for register endpoint: {clientId}", request.ClientId);
-            await WriteErrorResultAsync(
-                context,
-                Constants.RegisterErrors.InvalidClient,
-                "Client not found",
-                HttpStatusCode.NotFound
-            );
+            await WriteInvalidTokenResultAsync(context);
             return;
         }
 
-        var validationResult =  await _validator.ValidateTokenAsync(request.ClientId, request.Token);
-        if(!validationResult)
+        var foundClient = await _clientStore.FindClientByIdAsync(clientId);
+        if (foundClient is null)
         {
-            _logger.LogError("Invalid bearer token for register endpoint");
-            await WriteErrorResultAsync(
-                context,
-                Constants.RegisterErrors.InvalidBearerToken,
-                "Invalid Dynamic Client Management Bearer token for client."
+            var tokenHash = RegistrationAccessTokenHash.Compute(request.Token);
+            if (tokenHash is not null)
+            {
+                try
+                {
+                    await _tokenStore.RevokeAsync(clientId, tokenHash, context.RequestAborted);
+                }
+                catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex, "Could not revoke a registration access token for a missing client");
+                }
+            }
 
-            );
+            await WriteInvalidTokenResultAsync(context);
             return;
         }
-   
-        // Generate response DTO
-        var response = await _responseGenerator.GenerateGetResponseAsync(client, context.RequestAborted);
 
-        // Write response
-        await WriteOkResultAsync(context, response);
+        var response = await _responseGenerator.GenerateGetResponseAsync(foundClient, context.RequestAborted);
+        var httpRequest = context.Request;
+        await WriteOkResultAsync(context, response with
+        {
+            ClientSecret = null,
+            AdditionalMetadata = response.AdditionalMetadata
+                ?.Where(property => !property.Key.Equals("client_secret", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(property => property.Key, property => property.Value, StringComparer.Ordinal),
+            RegistrationAccessToken = request.Token,
+            RegistrationClientUri = UriHelper.BuildAbsolute(
+                httpRequest.Scheme, httpRequest.Host, httpRequest.PathBase, httpRequest.Path)
+        });
+    }
+
+    private Task WriteInvalidTokenResultAsync(HttpContext context)
+    {
+        context.Response.Headers.WWWAuthenticate = $"Bearer error=\"{Constants.RegisterErrors.InvalidToken}\"";
+        return WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidToken, null, HttpStatusCode.Unauthorized);
     }
     
     /// <summary>
@@ -222,12 +236,12 @@ public class RegisterEndpoint
     /// </summary>
     /// <param name="context">The current HTTP context.</param>
     /// <param name="clientResponseDto">The response payload to return.</param>
-    protected Task WriteOkResultAsync(HttpContext context, ClientResponseDTO clientResponseDto) =>
+    protected Task WriteOkResultAsync(HttpContext context, ClientReadResponseDTO clientResponseDto) =>
         WriteJsonResultAsync(context, clientResponseDto, HttpStatusCode.OK);
 
-    private async Task WriteJsonResultAsync(
+    private async Task WriteJsonResultAsync<TResponse>(
         HttpContext context,
-        ClientResponseDTO clientResponseDto,
+        TResponse response,
         HttpStatusCode statusCode)
     {
         context.Response.StatusCode = (int)statusCode;
@@ -236,7 +250,7 @@ public class RegisterEndpoint
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
 
-        await context.Response.WriteAsJsonAsync(clientResponseDto);
+        await context.Response.WriteAsJsonAsync(response);
     }
     
     /// <summary>

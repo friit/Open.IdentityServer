@@ -2,6 +2,9 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 
 #nullable enable
@@ -21,6 +24,7 @@ public readonly struct ClientPropertyAccessor(Client client)
     private static readonly string SoftwareVersionProperty = SoftwareStatemementPropertyPrefix + "software_version";
     private static readonly string TermsOfServiceProperty = DynamicClientPropertyPrefix + "terms_of_service";
     private static readonly string ContactsProperty = DynamicClientPropertyPrefix + "contacts";
+    private static readonly string ClientIdIssuedAtProperty = DynamicClientPropertyPrefix + "client_id_issued_at";
     private static readonly string AdditionalMetadataPropertyPrefix = DynamicClientPropertyPrefix + "metadata:";
     
     /// <summary>
@@ -78,6 +82,26 @@ public readonly struct ClientPropertyAccessor(Client client)
     }
 
     /// <summary>
+    /// The time at which dynamic client registration issued the client identifier, if recorded.
+    /// </summary>
+    public DateTimeOffset? ClientIdIssuedAt
+    {
+        get => DateTimeOffset.TryParseExact(GetStringPropertyOrEmpty(ClientIdIssuedAtProperty), "O",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var issuedAt) ? issuedAt : null;
+        set
+        {
+            if (value is { } issuedAt)
+            {
+                client.Properties[ClientIdIssuedAtProperty] = issuedAt.ToString("O", CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                client.Properties.Remove(ClientIdIssuedAtProperty);
+            }
+        }
+    }
+
+    /// <summary>
     /// Sets additional metadata not defined in the base schema
     /// </summary>
     /// <param name="key">name of the item</param>
@@ -86,6 +110,16 @@ public readonly struct ClientPropertyAccessor(Client client)
     {
         client.Properties[AdditionalMetadataPropertyPrefix + key] = value;
     }
+    
+    /// <summary>
+    /// Gets all additional metadata not defined in the base schema
+    /// </summary>
+    /// <returns>all additional metadata</returns>
+    public IEnumerable<(string Name, string Value)> GetAdditionalMetadata() =>
+        client.Properties
+            .Where(property => property.Key.StartsWith(AdditionalMetadataPropertyPrefix, StringComparison.Ordinal))
+            .Select(property => (property.Key[AdditionalMetadataPropertyPrefix.Length..], property.Value));
+
 
     /// <summary>
     /// Gets an additional piece of metadata
@@ -93,7 +127,7 @@ public readonly struct ClientPropertyAccessor(Client client)
     /// <param name="key">name of the item</param>
     /// <returns>value associated with the key, empty string if no value</returns>
     public string GetAdditionalMetadata(string key) => GetStringPropertyOrEmpty(AdditionalMetadataPropertyPrefix + key);
-    
+   
     private string GetStringPropertyOrEmpty(string propertyName)
     {
         if (!client.Properties.TryGetValue(propertyName, out var value) || value == null)

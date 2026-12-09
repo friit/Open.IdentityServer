@@ -23,5 +23,5 @@ public interface IDynamicClientManagementValidator
         CancellationToken cancellationToken = default
     );
 
-    Task<bool> ValidateTokenAsync(string client_id, string token);
+    Task<bool> ValidateTokenAsync(string client_id, string token, CancellationToken cancellationToken = default);
 }

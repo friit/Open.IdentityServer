@@ -1,8 +1,6 @@
 // Copyright (c) 2026, Rock Solid Knowledge Ltd
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
-using System.Security.Cryptography;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
@@ -23,7 +21,7 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
 {
     private readonly IOptions<DynamicClientManagementOptions> _options;
     private readonly ISoftwareStatementValidator _softwareStatementValidator;
-    private readonly IDynamicClientManagementStore _clientStore;
+    private readonly IDynamicClientManagementTokenStore _tokenStore;
     private readonly ILogger<IDynamicClientManagementValidator> _logger;
     
     /// <summary>
@@ -31,16 +29,17 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
     /// </summary>
     /// <param name="options">The dynamic client management options.</param>
     /// <param name="softwareStatementValidator">Validates supplied software statements.</param>
+    /// <param name="tokenStore">Looks up registration access tokens.</param>
     /// <param name="logger">The logger used to write diagnostic messages.</param>
     public DefaultDynamicClientManagementValidator(
         IOptions<DynamicClientManagementOptions> options,
         ISoftwareStatementValidator softwareStatementValidator,
-        IDynamicClientManagementStore clientStore,
+        IDynamicClientManagementTokenStore tokenStore,
         ILogger<IDynamicClientManagementValidator> logger)
     {
         _options = options;
         _softwareStatementValidator = softwareStatementValidator;
-        _clientStore = clientStore;
+        _tokenStore = tokenStore;
         _logger = logger;
     }
 
@@ -79,46 +78,26 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
         return validationResult;
     }
 
-    public async Task<bool> ValidateTokenAsync(string clientId, string token)
+    public async Task<bool> ValidateTokenAsync(
+        string clientId, string token, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(token))
         {
             return false;
         }
 
-        var client = await _clientStore.FindClientByIdAsync(clientId);
-        if (client?.Properties is null ||
-            !client.Properties.TryGetValue(
-                Constants.DynamicClientManagementProperties.InternalPropertyPrefix +
-                Constants.DynamicClientManagementProperties.TokenHash,
-                out var storedTokenHash))
+        var tokenHash = RegistrationAccessTokenHash.Compute(token);
+        if (tokenHash is null)
         {
             return false;
         }
 
-        byte[] tokenBytes;
-        try
-        {
-            tokenBytes = WebEncoders.Base64UrlDecode(token);
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        byte[] storedHash;
-        try
-        {
-            storedHash = Convert.FromBase64String(storedTokenHash);
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        var tokenHash = SHA256.HashData(tokenBytes);
-
-        return CryptographicOperations.FixedTimeEquals(tokenHash, storedHash);
+        var storedToken = await _tokenStore.FindAsync(clientId, tokenHash, cancellationToken);
+        return storedToken is not null &&
+               storedToken.RevokedAt is null &&
+               (storedToken.ExpiresAt is null || storedToken.ExpiresAt > DateTimeOffset.UtcNow);
     }
 
     private void ValidateUnsupportedMetadata(RegisterRequestDTO requestDto, RegistrationRequestValidationResult validationResult)

@@ -12,10 +12,12 @@ using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.IntegrationTests;
 
@@ -79,6 +81,10 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         responseJson.GetProperty("client_secret_expires_at").GetInt64().Should().BeGreaterThanOrEqualTo(0);
         
         ShouldContainRequestedMetadata(responseJson, registerRequest);
+        responseJson.TryGetProperty("post_logout_redirect_uris", out _).Should().BeFalse();
+        responseJson.TryGetProperty("enabled", out _).Should().BeFalse();
+
+        await ProvisionRegistrationTokenAsync(_factory.Services, clientId!, registrationAccessToken!);
 
         using var getRequest = new HttpRequestMessage(HttpMethod.Get, registrationClientUri);
         getRequest.Headers.Authorization = new AuthenticationHeaderValue(
@@ -96,7 +102,19 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         var getResponseJson = getResponseDocument.RootElement;
 
         getResponseJson.GetProperty("client_id").GetString().Should().Be(clientId);
-        ShouldContainRequestedMetadata(getResponseJson, registerRequest);
+        getResponseJson.GetProperty("registration_access_token").GetString().Should().Be(registrationAccessToken);
+        getResponseJson.GetProperty("registration_client_uri").GetString().Should().Be(registrationClientUri);
+        getResponseJson.GetProperty("client_secret_expires_at").GetInt64().Should().Be(0);
+        getResponseJson.TryGetProperty("client_secret", out _).Should().BeFalse();
+        getResponseJson.GetProperty("client_id_issued_at").GetInt64()
+            .Should().Be(responseJson.GetProperty("client_id_issued_at").GetInt64());
+        getResponseJson.GetProperty("client_name").GetString().Should().Be(registerRequest.ClientName);
+        getResponseJson.GetProperty("redirect_uris").GetRawText()
+            .Should().Be(JsonSerializer.Serialize(registerRequest.RedirectUris));
+        getResponseJson.GetProperty("scope").GetString().Should().Be(registerRequest.Scope);
+        getResponseJson.GetProperty("contacts").ValueKind.Should().Be(JsonValueKind.Null);
+        getResponseJson.GetProperty("jwks_uri").ValueKind.Should().Be(JsonValueKind.Null);
+        getResponseJson.TryGetProperty("custom_metadata", out _).Should().BeFalse();
     }
 
     [Fact]
@@ -149,6 +167,8 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         responseJson.GetProperty("redirect_uris")[0].GetString()
             .Should().Be("https://signed-client.test/callback");
 
+        await ProvisionRegistrationTokenAsync(configuredFactory.Services, clientId!, registrationAccessToken!);
+
         using var getRequest = new HttpRequestMessage(HttpMethod.Get, registrationClientUri);
         getRequest.Headers.Authorization = new AuthenticationHeaderValue(
             "Bearer",
@@ -168,6 +188,15 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         getResponseJson.GetProperty("client_name").GetString().Should().Be("signed-client-name");
         getResponseJson.GetProperty("redirect_uris")[0].GetString()
             .Should().Be("https://signed-client.test/callback");
+    }
+
+    private static async Task ProvisionRegistrationTokenAsync(IServiceProvider services, string clientId, string token)
+    {
+        var tokenHash = Convert.ToBase64String(SHA256.HashData(WebEncoders.Base64UrlDecode(token)));
+        using var scope = services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IDynamicClientManagementTokenStore>()
+            .StoreAsync(new DynamicClientManagementToken { ClientId = clientId, TokenHash = tokenHash },
+                TestContext.Current.CancellationToken);
     }
 
     [Fact]

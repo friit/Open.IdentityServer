@@ -1,6 +1,7 @@
 // Copyright (c) 2026, Rock Solid Knowledge Ltd
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
+using System;
 using AwesomeAssertions;
 using Open.IdentityServer.Models;
 using Xunit;
@@ -95,6 +96,26 @@ public class ClientPropertyAccessorTests
         var sut = CreateSut(client);
 
         sut.Contacts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ClientIdIssuedAt_CanRoundTripAndClearStoredValue()
+    {
+        Client client = new();
+        var sut = CreateSut(client);
+        var issuedAt = new DateTimeOffset(2026, 12, 9, 10, 15, 0, TimeSpan.FromHours(2));
+
+        sut.ClientIdIssuedAt.Should().BeNull();
+
+        sut.ClientIdIssuedAt = issuedAt;
+
+        client.Properties["dynamic_client:client_id_issued_at"].Should().Be("2026-12-09T10:15:00.0000000+02:00");
+        sut.ClientIdIssuedAt.Should().Be(issuedAt);
+
+        sut.ClientIdIssuedAt = null;
+
+        client.Properties.Should().NotContainKey("dynamic_client:client_id_issued_at");
+        sut.ClientIdIssuedAt.Should().BeNull();
     }
 
     [Fact]

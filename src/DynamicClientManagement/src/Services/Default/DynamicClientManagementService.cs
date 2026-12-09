@@ -137,6 +137,9 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         client.Properties[Constants.DynamicClientManagementProperties.InternalPropertyPrefix +
                           Constants.DynamicClientManagementProperties.TokenHash] = token.hash;
         
+        var clientIdIssuedAt = DateTimeOffset.UtcNow;
+        var clientProperties = new ClientPropertyAccessor(client);
+        clientProperties.ClientIdIssuedAt = clientIdIssuedAt;
         await _clientStore.RegisterClientAsync(client, cancellationToken);
         
 
@@ -151,7 +154,7 @@ public class DynamicClientManagementService : IDynamicClientManagementService
             ClientSecret = generatedClientSecret,
             RegistrationAccessToken = token.raw,
             RegistrationClientUri = GetRegistrationClientUri(generatedClientId),
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
+            ClientIdIssuedAt = clientIdIssuedAt,
             //Todo: Implement proper expiration for client secrets if needed. For now, we set it to UnixEpoch if a secret is generated, otherwise null.
             ClientSecretExpiresAt = generatedClientSecret is null ? null : DateTimeOffset.UnixEpoch,
             OriginalRequestDto = requestDto,

@@ -9,6 +9,6 @@ namespace Open.IdentityServer.DynamicClientManagement.Generators;
 
 public interface IDynamicClientManagementResponseGenerator
 {
-    Task<ClientResponseDTO> GenerateGetResponseAsync(Client client, CancellationToken cancellationToken = default);
+    Task<ClientReadResponseDTO> GenerateGetResponseAsync(Client client, CancellationToken cancellationToken = default);
     Task<ClientResponseDTO> GenerateRegisterResponseAsync(DynamicClientManagementClientResult registrationClientResult, CancellationToken cancellationToken = default);
 }

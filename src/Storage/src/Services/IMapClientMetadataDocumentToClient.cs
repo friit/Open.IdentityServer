@@ -25,8 +25,8 @@ public class InvalidClientMetadataDocumentException  : Exception
 }
 
 /// <summary>
-/// Maps a Client Metadata Document as per RFC to an
-/// IdentityServer Client </summary>
+/// Maps between client metadata documents and IdentityServer clients.
+/// </summary>
 public interface IMapClientMetadataDocumentToClient
 {
     /// <summary>
@@ -35,4 +35,9 @@ public interface IMapClientMetadataDocumentToClient
     /// <param name="document">Client Metadata Document</param>
     /// <returns>Mapped Client</returns>
     public Client Map(ClientMetadataDocument document);
+
+    /// <summary>
+    /// Creates a client metadata document from a stored client.
+    /// </summary>
+    public ClientMetadataDocument Map(Client client);
 }

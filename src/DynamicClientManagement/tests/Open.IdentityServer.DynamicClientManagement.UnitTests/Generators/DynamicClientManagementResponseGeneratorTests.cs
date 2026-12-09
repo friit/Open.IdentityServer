@@ -24,6 +24,26 @@ public class DynamicClientManagementResponseGeneratorTests
     }
 
     [Fact]
+    public async Task generate_get_response_reports_latest_shared_secret_expiration()
+    {
+        var client = new Client
+        {
+            ClientId = "test-client",
+            ClientSecrets =
+            [
+                new Secret("first-hash", new DateTime(2030, 1, 1)),
+                new Secret("second-hash", new DateTime(2030, 2, 1)),
+                new Secret("""{"kty":"RSA","n":"public","e":"AQAB"}""") { Type = "JWK" }
+            ]
+        };
+
+        var response = await _subject.GenerateGetResponseAsync(client, TestContext.Current.CancellationToken);
+
+        response.ClientSecretExpiresAt.Should().Be(
+            new DateTimeOffset(2030, 2, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds());
+    }
+
+    [Fact]
     public async Task generate_when_canceled_should_throw()
     {
         var registrationResult = new DynamicClientManagementClientResult
@@ -69,7 +89,7 @@ public class DynamicClientManagementResponseGeneratorTests
             registrationResult,
             TestContext.Current.CancellationToken);
 
-        response.AdditionalData["enabled"].GetBoolean().Should().BeFalse();
+        response.Enabled.Should().BeFalse();
     }
 
     [Fact]

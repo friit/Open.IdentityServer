@@ -2,16 +2,20 @@
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.Models;
+using Open.IdentityServer.Storage.Services;
 
 namespace Open.IdentityServer.DynamicClientManagement.Generators.Default;
 
 public class DynamicClientManagementResponseGenerator : IDynamicClientManagementResponseGenerator
 {
+    private const string SharedSecretType = "SharedSecret";
+
     // These properties are stored in Client.Properties but are mapped explicitly or kept internal
     // rather than returned as additional metadata.
     private static readonly HashSet<string> ExplicitlyMappedProperties = new(StringComparer.Ordinal)
     {
         Constants.DynamicClientManagementProperties.TokenHash,
+        "client_id_issued_at",
         Constants.ClientMetadata.Contacts,
         Constants.ClientMetadata.TermsOfServiceUri,
         Constants.ClientMetadata.PolicyUri,
@@ -22,45 +26,54 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
         Constants.ClientMetadata.SoftwareVersion
     };
 
-    public Task<ClientResponseDTO> GenerateGetResponseAsync(Client client, CancellationToken cancellationToken = default)
+    private readonly IMapClientMetadataDocumentToClient _metadataMapper;
+
+    public DynamicClientManagementResponseGenerator()
+        : this(new DefaultClientMetadataMapper())
     {
-         cancellationToken.ThrowIfCancellationRequested();
-    
-        var response = new ClientResponseDTO
+    }
+
+    public DynamicClientManagementResponseGenerator(IMapClientMetadataDocumentToClient metadataMapper)
+    {
+        _metadataMapper = metadataMapper;
+    }
+
+    public Task<ClientReadResponseDTO> GenerateGetResponseAsync(Client client, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return Task.FromResult(new ClientReadResponseDTO(_metadataMapper.Map(client))
         {
-            ClientName = client.ClientName,
             ClientId = client.ClientId,
-            RedirectUris = client.RedirectUris?.ToArray(),
-            GrantTypes = client.AllowedGrantTypes?.ToArray(),
-            TokenEndpointAuthMethod = GetProperty(client, Constants.ClientMetadata.TokenEndpointAuthMethod),
-            ClientUri = client.ClientUri,
-            LogoUri = client.LogoUri,
-            Contacts = GetContacts(client),
-            TermsOfServiceUri = GetProperty(client, Constants.ClientMetadata.TermsOfServiceUri),
-            PolicyUri = GetProperty(client, Constants.ClientMetadata.PolicyUri),
-            JsonWebKeySetUri = GetProperty(client, Constants.ClientMetadata.JsonWebKeySetUri),
-            JsonWebKeySet = GetJsonProperty(client, Constants.ClientMetadata.JsonWebKeySet),
-            SoftwareId = GetProperty(client, Constants.ClientMetadata.SoftwareId),
-            SoftwareVersion = GetProperty(client, Constants.ClientMetadata.SoftwareVersion),
-            
-        };
+            ClientIdIssuedAt = new ClientPropertyAccessor(client).ClientIdIssuedAt?.ToUnixTimeSeconds(),
+            ClientSecretExpiresAt = GetSharedSecretExpiration(client)
+        });
+    }
 
-        if (client.AllowedScopes != null && client.AllowedScopes.Any())
+    private static long? GetSharedSecretExpiration(Client client)
+    {
+        long? latestExpiration = null;
+        foreach (var secret in client.ClientSecrets ?? [])
         {
-            response.Scope = string.Join(" ", client.AllowedScopes);
+            if (secret.Type != SharedSecretType)
+            {
+                continue;
+            }
+
+            if (secret.Expiration is not { } expiration)
+            {
+                return 0;
+            }
+
+            // Database providers can return UTC timestamps without a DateTime kind.
+            var utcExpiration = expiration.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(expiration, DateTimeKind.Utc)
+                : expiration.ToUniversalTime();
+            var seconds = new DateTimeOffset(utcExpiration).ToUnixTimeSeconds();
+            latestExpiration = latestExpiration.HasValue ? Math.Max(latestExpiration.Value, seconds) : seconds;
         }
 
-        response.AdditionalData["enabled"] = JsonSerializer.SerializeToElement(client.Enabled);
-        
-        var additionalData = ExtractAdditionalData(client);
-
-        foreach (var property in additionalData)
-        {
-            response.AdditionalData[property.Name] = ParseJsonProperty(property.Name, property.Value);
-        }
-
-        return Task.FromResult(response);
-
+        return latestExpiration;
     }
 
     public Task<ClientResponseDTO> GenerateRegisterResponseAsync(DynamicClientManagementClientResult registrationClientResult, CancellationToken cancellationToken = default)
@@ -100,7 +113,7 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
     
         if (registrationClientResult.OriginalRequestDto.Enabled.HasValue)
         {
-            response.AdditionalData["enabled"] = JsonSerializer.SerializeToElement(registrationClientResult.Client.Enabled);
+            response.Enabled = registrationClientResult.Client.Enabled;
         }
         
         var additionalData = ExtractAdditionalData(registrationClientResult.Client);

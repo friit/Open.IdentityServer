@@ -33,7 +33,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Open.IdentityServer.Storage"/>
+        <ProjectReference Include="..\..\Storage\src\Open.IdentityServer.Storage.csproj"/>
 
         <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
         <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All"/>

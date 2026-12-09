@@ -17,12 +17,12 @@ using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser.Models;
 using Open.IdentityServer.DynamicClientManagement.Stores;
+using Open.IdentityServer.DynamicClientManagement.Stores.Default;
 using Open.IdentityServer.DynamicClientManagement.Validation;
 using Open.IdentityServer.DynamicClientManagement.Validation.Default;
 using Open.IdentityServer.DynamicClientManagement.Validation.Models;
 using Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 using System.Text.Json;
-using Open.IdentityServer.Models;
 using Xunit;
 
 namespace Open.IdentityServer.DynamicClientManagement.UnitTests.Validation.Default;
@@ -33,7 +33,7 @@ public class DefaultDynamicClientManagementValidatorTests
 
     private readonly DynamicClientManagementOptions _options;
     private readonly ISoftwareStatementValidator _softwareStatementValidator;
-    private readonly Mock<IDynamicClientManagementStore> _clientStore;
+    private readonly IDynamicClientManagementTokenStore _tokenStore;
     private readonly DefaultDynamicClientManagementValidator _subject;
     
 
@@ -41,11 +41,11 @@ public class DefaultDynamicClientManagementValidatorTests
     {
         _options = new DynamicClientManagementOptions();
         _softwareStatementValidator = Mock.Of<ISoftwareStatementValidator>();
-        _clientStore = new Mock<IDynamicClientManagementStore>();
+        _tokenStore = new InMemoryDynamicClientManagementTokenStore();
         _subject = new DefaultDynamicClientManagementValidator(
             Options.Create(_options),
             _softwareStatementValidator,
-            _clientStore.Object,
+            _tokenStore,
             NullLogger<IDynamicClientManagementValidator>.Instance);
     }
 
@@ -56,50 +56,49 @@ public class DefaultDynamicClientManagementValidatorTests
         const string clientId = "client_id";
         var tokenBytes = new byte[] { 1, 2, 3, 4 };
         var token = WebEncoders.Base64UrlEncode(tokenBytes);
-        var client = new Client { ClientId = clientId };
-        client.Properties["__dcm_property:dcm_token_hash"] =
-            Convert.ToBase64String(SHA256.HashData(tokenBytes));
+        await _tokenStore.StoreAsync(new DynamicClientManagementToken
+        {
+            ClientId = clientId,
+            TokenHash = Convert.ToBase64String(SHA256.HashData(tokenBytes))
+        }, TestContext.Current.CancellationToken);
 
-        _clientStore
-            .Setup(store => store.FindClientByIdAsync(clientId))
-            .ReturnsAsync(client);
-
-        var result = await _subject.ValidateTokenAsync(clientId, token);
+        var result = await _subject.ValidateTokenAsync(clientId, token, TestContext.Current.CancellationToken);
 
         result.Should().BeTrue();
     }
 
-    [Fact]
+    [Theory]
+    [InlineData("wrong-hash")]
+    [InlineData("wrong-client")]
+    [InlineData("expired")]
+    [InlineData("revoked")]
     [Trait("Category", Category)]
-    public async Task validate_token_when_token_does_not_match_stored_hash_should_return_false()
+    public async Task validate_token_when_store_has_no_active_match_should_return_false(string reason)
     {
         const string clientId = "client_id";
         var tokenBytes = new byte[] { 1, 2, 3, 4 };
         var token = WebEncoders.Base64UrlEncode(tokenBytes);
-        var client = new Client { ClientId = clientId };
-        client.Properties["__dcm_property:dcm_token_hash"] =
-            Convert.ToBase64String(SHA256.HashData(new byte[] { 5, 6, 7, 8 }));
+        await _tokenStore.StoreAsync(new DynamicClientManagementToken
+        {
+            ClientId = reason == "wrong-client" ? "other-client" : clientId,
+            TokenHash = Convert.ToBase64String(SHA256.HashData(
+                reason == "wrong-hash" ? new byte[] { 5, 6, 7, 8 } : tokenBytes)),
+            ExpiresAt = reason == "expired" ? DateTimeOffset.UtcNow.AddMinutes(-1) : null,
+            RevokedAt = reason == "revoked" ? DateTimeOffset.UtcNow : null
+        }, TestContext.Current.CancellationToken);
 
-        _clientStore
-            .Setup(store => store.FindClientByIdAsync(clientId))
-            .ReturnsAsync(client);
-
-        var result = await _subject.ValidateTokenAsync(clientId, token);
+        var result = await _subject.ValidateTokenAsync(clientId, token, TestContext.Current.CancellationToken);
 
         result.Should().BeFalse();
     }
 
     [Fact]
     [Trait("Category", Category)]
-    public async Task validate_token_when_client_does_not_exist_should_return_false()
+    public async Task validate_token_when_token_record_does_not_exist_should_return_false()
     {
         const string clientId = "client_id";
 
-        _clientStore
-            .Setup(store => store.FindClientByIdAsync(clientId))
-            .ReturnsAsync((Client)null!);
-
-        var result = await _subject.ValidateTokenAsync(clientId, "token");
+        var result = await _subject.ValidateTokenAsync(clientId, "AQIDBA", TestContext.Current.CancellationToken);
 
         result.Should().BeFalse();
     }
@@ -109,15 +108,8 @@ public class DefaultDynamicClientManagementValidatorTests
     public async Task validate_token_when_token_is_not_valid_base64url_should_return_false()
     {
         const string clientId = "client_id";
-        var client = new Client { ClientId = clientId };
-        client.Properties["__dcm_property:dcm_token_hash"] =
-            Convert.ToBase64String(SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
-
-        _clientStore
-            .Setup(store => store.FindClientByIdAsync(clientId))
-            .ReturnsAsync(client);
-
-        var result = await _subject.ValidateTokenAsync(clientId, "not a base64url token");
+        var result = await _subject.ValidateTokenAsync(
+            clientId, "not a base64url token", TestContext.Current.CancellationToken);
 
         result.Should().BeFalse();
     }

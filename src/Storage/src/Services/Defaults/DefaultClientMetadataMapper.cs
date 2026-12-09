@@ -4,9 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Models;
 
@@ -14,11 +14,27 @@ namespace Open.IdentityServer.Storage.Services;
 #nullable  enable
 
 /// <summary>
-/// Default implementation of map from Client Metadata Document to Client
+/// Default mapper between client metadata documents and IdentityServer clients.
 /// </summary>
 public class DefaultClientMetadataMapper : IMapClientMetadataDocumentToClient
 {
     private const string JsonWebKeySecretType = "JWK";
+
+    // Use reflection to get the reserved metadata names from the ClientMetadataDocument to respect any additions 
+    // or json attribute changes and avoid hardcoding them here.
+    private static readonly HashSet<string> ReservedMetadataNames = new(
+        typeof(ClientMetadataDocument).GetProperties()
+            .Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name)
+            .OfType<string>()
+            .Concat(["client_id", "client_secret", "client_secret_expires_at", "client_id_issued_at",
+                "registration_access_token", "registration_client_uri", "dcm_token_hash"]),
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> PublicJwkMembers = new(StringComparer.Ordinal)
+    {
+        "kty", "use", "key_ops", "alg", "kid", "x5u", "x5c", "x5t", "x5t#S256",
+        "n", "e", "crv", "x", "y"
+    };
     
     /// <summary>
     /// Default implementation of map from Client Metadata Document to Client
@@ -59,43 +75,151 @@ public class DefaultClientMetadataMapper : IMapClientMetadataDocumentToClient
 
         ApplyOpenIdentityServerParameters(document, client);
 
-        ApplySoftwareStatementProperties(document, client);
+        ApplyClientMetadataProperties(document, client);
 
         return client;
     }
 
-    private static void ApplySoftwareStatementProperties(ClientMetadataDocument document, Client client)
+    /// <inheritdoc />
+    public ClientMetadataDocument Map(Client client)
     {
-        var softwareStatement = new ClientPropertyAccessor(client);
+        var properties = new ClientPropertyAccessor(client);
+        var jwkSecrets = client.ClientSecrets?.Where(secret => secret.Type == JsonWebKeySecretType) ?? [];
+
+        return new ClientMetadataDocument
+        {
+            ClientName = client.ClientName,
+            ClientUri = client.ClientUri,
+            LogoUri = client.LogoUri,
+            RedirectUris = client.RedirectUris?.ToArray(),
+            PostLogoutRedirectUris = client.PostLogoutRedirectUris?.ToArray(),
+            GrantTypes = client.AllowedGrantTypes?.ToArray(),
+            Scope = client.AllowedScopes is { Count: > 0 } ? string.Join(" ", client.AllowedScopes) : null,
+            TokenEndpointAuthMethod = GetTokenEndpointAuthMethod(client, jwkSecrets),
+            JsonWebKeySet = GetPublicJsonWebKeySet(jwkSecrets),
+            Contacts = properties.Contacts is { Length: > 0 } contacts ? contacts : null,
+            PolicyUri = NullIfEmpty(properties.PolicyUri),
+            TermsOfServiceUri = NullIfEmpty(properties.TermsOfService),
+            SoftwareId = NullIfEmpty(properties.SoftwareId),
+            SoftwareVersion = NullIfEmpty(properties.SoftwareVersion),
+            InitiateLoginUri = client.InitiateLoginUri,
+            FrontChannelLogoutUri = client.FrontChannelLogoutUri,
+            FrontChannelLogoutSessionRequired = client.FrontChannelLogoutSessionRequired,
+            BackChannelLogoutUri = client.BackChannelLogoutUri,
+            BackChannelLogoutSessionRequired = client.BackChannelLogoutSessionRequired,
+            Enabled = client.Enabled,
+            RequireConsent = client.RequireConsent,
+            AllowRememberConsent = client.AllowRememberConsent,
+            RequirePkce = client.RequirePkce,
+            RequireRequestObject = client.RequireRequestObject,
+            AlwaysIncludeUserClaimsInIdToken = client.AlwaysIncludeUserClaimsInIdToken,
+            IdentityTokenLifetime = client.IdentityTokenLifetime,
+            AccessTokenLifetime = client.AccessTokenLifetime,
+            AuthorizationCodeLifetime = client.AuthorizationCodeLifetime,
+            AbsoluteRefreshTokenLifetime = client.AbsoluteRefreshTokenLifetime,
+            SlidingRefreshTokenLifetime = client.SlidingRefreshTokenLifetime,
+            ConsentLifetime = client.ConsentLifetime,
+            RefreshTokenUsage = client.RefreshTokenUsage.ToString(),
+            UpdateAccessTokenClaimsOnRefresh = client.UpdateAccessTokenClaimsOnRefresh,
+            RefreshTokenExpiration = client.RefreshTokenExpiration.ToString(),
+            AccessTokenType = client.AccessTokenType.ToString(),
+            EnableLocalLogin = client.EnableLocalLogin,
+            IdentityProviderRestrictions = client.IdentityProviderRestrictions?.ToArray(),
+            IncludeJwtId = client.IncludeJwtId,
+            ClientClaims = client.Claims?
+                .GroupBy(claim => claim.Type, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => JsonSerializer.SerializeToElement(group.Last().Value),
+                    StringComparer.Ordinal),
+            ClientClaimsPrefix = client.ClientClaimsPrefix,
+            UserSsoLifetime = client.UserSsoLifetime,
+            UserCodeType = client.UserCodeType,
+            DeviceCodeLifetime = client.DeviceCodeLifetime,
+            AllowedCorsOrigins = client.AllowedCorsOrigins?.ToArray(),
+            AllowAccessTokensViaBrowser = client.AllowAccessTokensViaBrowser,
+            AdditionalMetadata = ReadAdditionalMetadata(properties)
+        };
+    }
+
+    private static string GetTokenEndpointAuthMethod(Client client, IEnumerable<Secret> jwkSecrets)
+    {
+        if (!client.RequireClientSecret)
+        {
+            return "none";
+        }
+
+        return jwkSecrets.Any() ? "private_key_jwt" : "client_secret_basic";
+    }
+
+    private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
+
+    private static Dictionary<string, JsonElement>? ReadAdditionalMetadata(ClientPropertyAccessor properties)
+    {
+        var metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var (name, value) in properties.GetAdditionalMetadata())
+        {
+            if (!ReservedMetadataNames.Contains(name))
+            {
+                metadata[name] = JsonSerializer.Deserialize<JsonElement>(value);
+            }
+        }
+
+        return metadata.Count == 0 ? null : metadata;
+    }
+
+    /// <summary>
+    /// Builds the client metadata JWKS from stored RSA, EC, and OKP keys.
+    /// Copies only allowlisted public fields, omitting private key parameters and symmetric keys.
+    /// </summary>
+    /// <param name="jwkSecrets">Stored secrets whose values each contain a JSON Web Key.</param>
+    /// <returns>A JSON object with a <c>keys</c> array, or <see langword="null"/> if no supported keys remain.</returns>
+    private static JsonElement? GetPublicJsonWebKeySet(IEnumerable<Secret> jwkSecrets)
+    {
+        var publicKeys = jwkSecrets
+            .Select(secret => JsonSerializer.Deserialize<JsonElement>(secret.Value))
+            .Where(key => key.ValueKind == JsonValueKind.Object &&
+                          key.TryGetProperty("kty", out var type) &&
+                          type.ValueKind == JsonValueKind.String &&
+                          type.GetString() is "RSA" or "EC" or "OKP")
+            .Select(key => key.EnumerateObject()
+                .Where(member => PublicJwkMembers.Contains(member.Name))
+                .ToDictionary(member => member.Name, member => member.Value, StringComparer.Ordinal))
+            .ToArray();
+
+        return publicKeys.Length == 0 ? null : JsonSerializer.SerializeToElement(new { keys = publicKeys });
+    }
+
+    private static void ApplyClientMetadataProperties(ClientMetadataDocument document, Client client)
+    {
+        var properties = new ClientPropertyAccessor(client);
         
         if (document.Contacts != null)
         {
-            softwareStatement.Contacts = document.Contacts;
+            properties.Contacts = document.Contacts;
         }
 
         if(document.PolicyUri != null)
         {
-            softwareStatement.PolicyUri = document.PolicyUri;
+            properties.PolicyUri = document.PolicyUri;
         }
         
         if(document.SoftwareId != null)
         {
-            softwareStatement.SoftwareId = document.SoftwareId;
+            properties.SoftwareId = document.SoftwareId;
         }
         
         if(document.SoftwareVersion != null)
         {
-            softwareStatement.SoftwareVersion = document.SoftwareVersion;
+            properties.SoftwareVersion = document.SoftwareVersion;
         }
         
         if(document.TermsOfServiceUri != null)
         {
-            softwareStatement.TermsOfService = document.TermsOfServiceUri;
+            properties.TermsOfService = document.TermsOfServiceUri;
         }
 
         foreach (var metadata in document.AdditionalMetadata ?? [])
         {
-            softwareStatement.SetAdditionalMetadata(metadata.Key, metadata.Value.GetRawText());
+            properties.SetAdditionalMetadata(metadata.Key, metadata.Value.GetRawText());
         }
     }
 

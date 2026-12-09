@@ -46,6 +46,7 @@ public class RegisterEndpointTests
     private IDynamicClientManagementService _service;
     private IDynamicClientManagementResponseGenerator _responseGenerator;
     private IDynamicClientManagementStore _clientStore;
+    private IDynamicClientManagementTokenStore _tokenStore;
 
     public RegisterEndpointTests()
     {
@@ -73,43 +74,29 @@ public class RegisterEndpointTests
     }
 
     [Fact]
-    public async Task process_when_GET_and_invalid_token_expect_400()
+    public async Task process_when_GET_and_invalid_token_expect_401()
     {
         _context.Request.Method = "GET";
         const string token = "invalid_token";
-        _context.Request.Headers.Authorization = "Bearer invalid_token";
-
         _context.Request.Headers.Authorization = "Bearer " + token;
         SetupGetRequest("client_id", token);
 
-        var client = new Client
-        {
-            ClientId = "client_id"
-        };
-
-        Mock.Get(_clientStore)
-            .Setup(x => x.FindClientByIdAsync("client_id"))
-            .ReturnsAsync(client);
-
         Mock.Get(_validator)
-            .Setup(x => x.ValidateTokenAsync("client_id", token))
+            .Setup(x => x.ValidateTokenAsync("client_id", token, _context.RequestAborted))
             .ReturnsAsync(false);
 
         await _subject.ProcessGetAsync(_context, "client_id");
         
-        _context.Response.StatusCode.Should().Be(400);
+        _context.Response.StatusCode.Should().Be(401);
+        _context.Response.Headers.WWWAuthenticate.ToString().Should().Be("Bearer error=\"invalid_token\"");
+        Mock.Get(_clientStore).Verify(store => store.FindClientByIdAsync(It.IsAny<string>()), Times.Never);
         ExpectNoCacheJsonResponse(_context);
         var response = await ReadResponseJsonAsync(_context);
         
         response.GetProperty("error")
             .GetString()
             .Should()
-            .Be("invalid_bearer_token");
-        
-        response.GetProperty("error_description")
-            .GetString()
-            .Should()
-            .Be("Invalid Dynamic Client Management Bearer token for client.");
+            .Be("invalid_token");
     }
     
     [Fact]
@@ -123,56 +110,45 @@ public class RegisterEndpointTests
     
 
     [Fact]
-    public async Task process_when_GET_and_no_token_expect_400()
+    public async Task process_when_GET_and_no_token_expect_401_with_bare_challenge()
     {
         _context.Request.Method = "GET";
         SetupGetRequest("client_id", null);
 
         await _subject.ProcessGetAsync(_context, "client_id");
         
-        _context.Response.StatusCode.Should().Be(400);
-        ExpectNoCacheJsonResponse(_context);
-        var response = await ReadResponseJsonAsync(_context);
-        
-        response.GetProperty("error")
-            .GetString()
-            .Should()
-            .Be("missing_bearer_token");
-        response.GetProperty("error_description")
-            .GetString()
-            .Should()
-            .Be("Dynamic Client Management Bearer token is required for GET requests.");
+        _context.Response.StatusCode.Should().Be(401);
+        _context.Response.Headers.WWWAuthenticate.ToString().Should().Be("Bearer");
+        _context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        _context.Response.Body.Length.Should().Be(0);
     }
     
     [Fact]
-    public async Task process_when_GET_and_client_not_found_expect_404()
+    public async Task process_when_GET_and_client_not_found_expect_401()
     {
         _context.Request.Method = "GET";
-        _context.Request.Headers.Authorization = "Bearer valid_token";
-        
         Mock.Get(_clientStore)
             .Setup(x => x.FindClientByIdAsync("client_id"))
             .ReturnsAsync((Client?)null);
 
-        const string token = "token";
+        const string token = "AQIDBA";
         _context.Request.Headers.Authorization = "Bearer " + token;
         SetupGetRequest("client_id", token);
-        
+        Mock.Get(_validator)
+            .Setup(x => x.ValidateTokenAsync("client_id", token, _context.RequestAborted))
+            .ReturnsAsync(true);
+
         await _subject.ProcessGetAsync(_context, "client_id");
         
-        _context.Response.StatusCode.Should().Be(404);
+        _context.Response.StatusCode.Should().Be(401);
+        _context.Response.Headers.WWWAuthenticate.ToString().Should().Be("Bearer error=\"invalid_token\"");
         ExpectNoCacheJsonResponse(_context);
         var response = await ReadResponseJsonAsync(_context);
         
         response.GetProperty("error")
             .GetString()
             .Should()
-            .Be("invalid_client");
-        
-        response.GetProperty("error_description")
-            .GetString()
-            .Should()
-            .Be("Client not found");
+            .Be("invalid_token");
     }
 
     [Fact]
@@ -193,7 +169,7 @@ public class RegisterEndpointTests
             .ReturnsAsync(client);
 
         Mock.Get(_validator)
-            .Setup(x => x.ValidateTokenAsync("client_id", token))
+            .Setup(x => x.ValidateTokenAsync("client_id", token, _context.RequestAborted))
             .ThrowsAsync(new Exception());
 
         var act = async () => await _subject.ProcessGetAsync(_context, "client_id");
@@ -202,12 +178,14 @@ public class RegisterEndpointTests
     }
 
     [Fact]
-    public async Task process_when_GET_and_valid_token_expect_client()
+    public async Task process_when_GET_is_authorized_expect_client()
     {
-        var token = "valid_token";
-        
+        const string token = "valid_token";
         _context.Request.Method = "GET";
-        _context.Request.Headers.Authorization = "Bearer " + token;
+        _context.Request.Scheme = "https";
+        _context.Request.Host = new HostString("server.example", 8443);
+        _context.Request.PathBase = "/identity";
+        _context.Request.Path = "/connect/register/client_id";
         SetupGetRequest("client_id", token);
         
         var client = new Client
@@ -221,15 +199,19 @@ public class RegisterEndpointTests
             .ReturnsAsync(client);
         
         Mock.Get(_validator)
-            .Setup(x => x.ValidateTokenAsync("client_id", token))
+            .Setup(x => x.ValidateTokenAsync("client_id", token, _context.RequestAborted))
             .ReturnsAsync(true);
 
-        var clientResponse = new ClientResponseDTO
+        var clientResponse = new ClientReadResponseDTO
         {
             ClientId = "client_id",
+            ClientSecret = "registration-only",
             ClientName = "client_name",
-            RegistrationAccessToken = "registration_token",
-            RegistrationClientUri = "https://server.example/connect/register/client_id"
+            AdditionalMetadata = new()
+            {
+                ["CLIENT_SECRET"] = JsonSerializer.SerializeToElement("registration-only"),
+                ["custom_metadata"] = JsonSerializer.SerializeToElement("custom-value")
+            }
         };
 
         Mock.Get(_responseGenerator)
@@ -239,8 +221,17 @@ public class RegisterEndpointTests
         await _subject.ProcessGetAsync(_context, "client_id");
         
         _context.Response.StatusCode.Should().Be(200);
+        Mock.Get(_validator).Verify(
+            x => x.ValidateTokenAsync("client_id", token, _context.RequestAborted),
+            Times.Once());
         ExpectNoCacheJsonResponse(_context);
         var response = await ReadResponseJsonAsync(_context);
+        response.TryGetProperty("client_secret", out _).Should().BeFalse();
+        response.TryGetProperty("CLIENT_SECRET", out _).Should().BeFalse();
+        response.GetProperty("custom_metadata").GetString().Should().Be("custom-value");
+        response.GetProperty("registration_access_token").GetString().Should().Be(token);
+        response.GetProperty("registration_client_uri").GetString()
+            .Should().Be("https://server.example:8443/identity/connect/register/client_id");
         
         response.GetProperty("client_id")
             .GetString()
@@ -556,8 +547,9 @@ public class RegisterEndpointTests
         _service = Mock.Of<IDynamicClientManagementService>();
         _responseGenerator = Mock.Of<IDynamicClientManagementResponseGenerator>();
         _clientStore = Mock.Of<IDynamicClientManagementStore>();
-
-        _subject = new RegisterEndpoint(_parser, _validator, _service, _responseGenerator, _clientStore, _fakeLogger);
+        _tokenStore = Mock.Of<IDynamicClientManagementTokenStore>();
+        _subject = new RegisterEndpoint(
+            _parser, _validator, _service, _responseGenerator, _clientStore, _tokenStore, _fakeLogger);
     }
 
     private void SetupGetRequest(string clientId, string? token)
@@ -567,7 +559,7 @@ public class RegisterEndpointTests
             .ReturnsAsync(new GetRequestParseResult
             {
                 ClientId = clientId,
-                Token = token!
+                Token = token
             });
     }
 
