@@ -12,3 +12,4 @@ public sealed class GetRequestParseResult
     /// </summary>
     public string? Token { get; init; }
 }
+

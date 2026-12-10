@@ -19,3 +19,4 @@ public interface IDynamicClientManagementRequestParser
 
     Task<RegistrationRequestParseResult> ParseRegisterRequestAsync(Stream body, string? contentType, CancellationToken cancellationToken);
 }
+

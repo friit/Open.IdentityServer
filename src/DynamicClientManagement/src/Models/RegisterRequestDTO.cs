@@ -7,3 +7,4 @@ namespace Open.IdentityServer.DynamicClientManagement.Models;
 
 /// <summary>The client metadata submitted for dynamic registration.</summary>
 public record RegisterRequestDTO : ClientMetadataDocument;
+

@@ -634,7 +634,6 @@ public class DefaultDynamicClientManagementValidatorTests
             {
                 { "custom_metadata", JsonDocument.Parse("\"value\"").RootElement.Clone() }
             },
-
             BackChannelLogoutSessionRequired = true,
             FrontChannelLogoutSessionRequired = true,
             FrontChannelLogoutUri = "https://logout.test/frontchannel",

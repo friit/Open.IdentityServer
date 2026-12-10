@@ -28,5 +28,9 @@
       <ProjectReference Include="..\..\Storage\src\Open.IdentityServer.Storage.csproj" />
     </ItemGroup>
 
-   
+    <ItemGroup>
+      <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.19.1"/>
+      <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.19.1"/>
+    </ItemGroup>
+
 </Project>

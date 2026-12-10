@@ -39,6 +39,7 @@ public static class IEndpointRouteBuilderExtensions
                 .WithName("DynamicClientManagementDelete")
                 .WithDisplayName("Dynamic Client Management Delete");
         }
+
         
         builder.MapPost(
             options.Value.RegisterPath, 
@@ -48,3 +49,4 @@ public static class IEndpointRouteBuilderExtensions
             .WithDisplayName("Dynamic Client Management Register");
     }
 }
+

@@ -14,12 +14,19 @@ public class DynamicClientManagementOptions
     /// <summary>Enables clients to delete their own registrations using their registration access tokens.</summary>
     public bool EnableClientDeletion { get; set; }
 
+
     /// <summary>
     /// If true, the software statement must contain a valid JWT.
     /// </summary>
     public bool RequireValidSoftwareStatement { get; set; } = false;
     
     /// <summary>
+    /// If true, the software statement must contain a valid signature.
+    /// </summary>
+    public bool RequireValidSoftwareStatementSignature { get; set; } = true;
+
+    /// <summary>
+
     /// Configures the built-in software statement signature validator.
     /// Custom ISoftwareStatementSignatureValidator implementations may ignore these settings.
     /// </summary>
@@ -33,6 +40,7 @@ public class DynamicClientManagementOptions
     /// their built-in validation rules.
     /// </remarks>
     public HashSet<string> AllowedAdditionalMetadataFields { get; } = new(StringComparer.Ordinal);
+
 
     public JsonSerializerOptions? ParserJsonSerializerOptions { get; set; }
     

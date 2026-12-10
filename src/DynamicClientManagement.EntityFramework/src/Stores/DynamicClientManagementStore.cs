@@ -23,6 +23,7 @@ public class DynamicClientManagementStore : ClientStore, IDynamicClientManagemen
     }
     
 
+
     public async Task RegisterClientAsync(Client client, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -138,3 +139,4 @@ public class DynamicClientManagementStore : ClientStore, IDynamicClientManagemen
         return deleted != 0;
     }
 }
+

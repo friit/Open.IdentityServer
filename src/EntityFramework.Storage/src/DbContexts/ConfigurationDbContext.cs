@@ -130,5 +130,4 @@ public class ConfigurationDbContext<TContext> : DbContext, IConfigurationDbConte
     {
         return base.SaveChangesAsync();
     }
-
 }

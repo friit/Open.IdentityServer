@@ -16,6 +16,7 @@ using Open.IdentityServer.DynamicClientManagement.Validation;
 using Open.IdentityServer.DynamicClientManagement.Validation.Default;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
+
 using Open.IdentityServer.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.Configuration.DependencyInjection;
@@ -45,6 +46,7 @@ public static class IServiceCollectionExtensions
             serviceProvider.GetRequiredService<IDynamicClientManagementStore>());
         serviceCollection.TryAddSingleton<IDynamicClientManagementTokenStore, InMemoryDynamicClientManagementTokenStore>();
         serviceCollection.TryAddSingleton<IMapClientMetadataDocumentToClient, DefaultClientMetadataMapper>();
+
         serviceCollection.TryAddScoped<IDynamicClientManagementRequestParser, DefaultDynamicClientManagementRequestParser>();
         serviceCollection.TryAddScoped<IDynamicClientManagementValidator, DefaultDynamicClientManagementValidator>();
         serviceCollection.TryAddScoped<IDynamicClientManagementService, DynamicClientManagementService>();

@@ -3,6 +3,7 @@ using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
 
+
 namespace Open.IdentityServer.DynamicClientManagement.Generators.Default;
 
 public class DynamicClientManagementResponseGenerator : IDynamicClientManagementResponseGenerator
@@ -62,6 +63,7 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
         }
 
         return latestExpiration;
+
     }
 
     public Task<ClientResponseDTO> GenerateRegisterResponseAsync(DynamicClientManagementClientResult registrationClientResult, CancellationToken cancellationToken = default)
@@ -113,3 +115,4 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
         return [];
     }
 }
+

@@ -486,7 +486,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [Theory]
     [InlineData("[]", "client_secret_basic")]
     [InlineData("[null]", "client_secret_basic")]
-    [InlineData("""["  "]""", "client_secret_basic")]
+    [InlineData("[\"  \"]", "client_secret_basic")]
     [InlineData("[\"authorization_code\",\"authorization_code\"]", "client_secret_basic")]
     [InlineData("[\"authorization_code\",\"implicit\"]", "client_secret_basic")]
     [InlineData("[\"implicit\"]", "client_secret_basic")]

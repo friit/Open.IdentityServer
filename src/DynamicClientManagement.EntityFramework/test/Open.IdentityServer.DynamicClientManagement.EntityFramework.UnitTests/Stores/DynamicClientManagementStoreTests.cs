@@ -19,6 +19,7 @@ using Open.IdentityServer.EntityFramework.Storage;
 using Open.IdentityServer.EntityFramework.Stores;
 using Open.IdentityServer.Services;
 using Open.IdentityServer.Stores;
+
 using ClientEntity = Open.IdentityServer.EntityFramework.Entities.Client;
 using ModelClient = Open.IdentityServer.Models.Client;
 
@@ -83,6 +84,7 @@ public class DynamicClientManagementStoreTests
         client.Should().NotBeNull();
         client.ClientId.Should().Be(clientId);
     }
+
 
     [Fact]
     public async Task register_client_when_cancellation_requested_should_throw()
@@ -241,6 +243,7 @@ public class DynamicClientManagementStoreTests
     private static DynamicClientManagementStore CreateSubject(IConfigurationDbContext context)
     {
         return new DynamicClientManagementStore(context,  Mock.Of<ITelemetryService>(), NullLogger<DynamicClientManagementStore>.Instance);
+
     }
 
     private static Mock<IConfigurationDbContext> CreateContext(DbSet<ClientEntity> clients)
@@ -268,3 +271,4 @@ public class DynamicClientManagementStoreTests
         return clientSet;
     }
 }
+

@@ -70,7 +70,6 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
         ValidateBackChannelLogoutUri(parseResult.RequestDto, validationResult);
         ValidateDefaultMaxAge(parseResult.RequestDto, validationResult);
 
-
         await ValidateSoftwareStatementAsync(parseResult, validationResult, cancellationToken);
 
         if (validationResult.IsError)
@@ -87,7 +86,6 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
         string clientId, string token, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
         if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(token))
         {
             return false;

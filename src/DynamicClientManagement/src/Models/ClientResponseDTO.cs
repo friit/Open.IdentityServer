@@ -1,9 +1,11 @@
 // Copyright (c) 2026, Rock Solid Knowledge Ltd
+
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Open.IdentityServer.Storage.Models;
+
 
 namespace Open.IdentityServer.DynamicClientManagement.Models;
 
@@ -21,6 +23,7 @@ public record ClientResponseDTO : ClientMetadataDocument
     public ClientResponseDTO(ClientMetadataDocument metadata) : base(metadata)
     {
     }
+
 
     /// <summary>
     /// The client identifier issued by the authorization server.
@@ -97,3 +100,4 @@ public record ClientResponseDTO : ClientMetadataDocument
         init => AdditionalMetadata = value;
     }
 }
+

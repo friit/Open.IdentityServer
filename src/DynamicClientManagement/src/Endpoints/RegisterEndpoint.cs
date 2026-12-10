@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Models;
@@ -31,6 +33,7 @@ public class RegisterEndpoint
     private readonly IDynamicClientManagementService _service;
     private readonly IDynamicClientManagementResponseGenerator _responseGenerator;
     private readonly IDynamicClientManagementTokenStore _tokenStore;
+
     private readonly ILogger<RegisterEndpoint> _logger;
 
     /// <summary>
@@ -42,6 +45,7 @@ public class RegisterEndpoint
     /// <param name="responseGenerator">Creates the registration response payload.</param>
     /// <param name="clientStore">Looks up stored clients.</param>
     /// <param name="tokenStore">Stores registration access tokens.</param>
+
     /// <param name="logger">The logger used to write diagnostic messages.</param>
     public RegisterEndpoint(
         IDynamicClientManagementRequestParser registrationRequestParser,
@@ -50,6 +54,7 @@ public class RegisterEndpoint
         IDynamicClientManagementResponseGenerator responseGenerator,
         IDynamicClientManagementStore clientStore,
         IDynamicClientManagementTokenStore tokenStore,
+
         ILogger<RegisterEndpoint> logger)
     {
         _registrationRequestParser = registrationRequestParser;
@@ -57,6 +62,7 @@ public class RegisterEndpoint
         _clientStore = clientStore;
         _responseGenerator = responseGenerator;
         _tokenStore = tokenStore;
+
         _validator = validator;
         _logger = logger;
     }
@@ -80,6 +86,7 @@ public class RegisterEndpoint
                 "Dynamic client registration lookup requires HTTPS.");
             return;
         }
+
         
         if(string.IsNullOrWhiteSpace(clientId))
         {
@@ -261,6 +268,7 @@ public class RegisterEndpoint
             _logger.LogWarning("Could not remove persisted grants for deleted client {ClientId}. {ExceptionType}",
                 clientId, exception.GetType().Name);
         }
+
     }
     
     /// <summary>
@@ -288,6 +296,7 @@ public class RegisterEndpoint
                 "Dynamic client registration requires HTTPS.");
             return;
         }
+
 
         try
         {
@@ -328,6 +337,7 @@ public class RegisterEndpoint
             {
                 AppliedSoftwareStatement = parseResult.SoftwareStatement?.RawData
             }, context.RequestAborted);
+
 
             // Write response
             await WriteCreatedResultAsync(context, response);
@@ -384,6 +394,7 @@ public class RegisterEndpoint
         return WriteJsonResultAsync(context, clientResponseDto, HttpStatusCode.Created, postOptions);
     }
 
+
     /// <summary>
     /// Writes a successful client management response to the current HTTP response.
     /// </summary>
@@ -397,6 +408,7 @@ public class RegisterEndpoint
         TResponse response,
         HttpStatusCode statusCode,
         JsonSerializerOptions? options = null)
+
     {
         context.Response.StatusCode = (int)statusCode;
 
@@ -406,6 +418,7 @@ public class RegisterEndpoint
 
         await context.Response.WriteAsJsonAsync(response, options);
     }
+
 
     /// <summary>
     /// Writes an error response to the current HTTP response.
@@ -433,3 +446,4 @@ public class RegisterEndpoint
         });
     }
 }
+

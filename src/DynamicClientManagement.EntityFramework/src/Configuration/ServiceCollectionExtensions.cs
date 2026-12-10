@@ -4,6 +4,7 @@ using Open.IdentityServer.DynamicClientManagement.EntityFramework.DbContexts;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.Options;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.Stores;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.TokenCleanup;
+
 using Open.IdentityServer.DynamicClientManagement.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.EntityFramework.Configuration;
@@ -15,6 +16,7 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the EF dynamic client store. The default client lookup resolves this store in the same scope.
+
     /// </summary>
     /// <param name="services"></param>
     /// <returns></returns>
@@ -46,3 +48,4 @@ public static class ServiceCollectionExtensions
         return services;
     }
 }
+

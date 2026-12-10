@@ -12,3 +12,4 @@ public interface IDynamicClientManagementResponseGenerator
     Task<ClientReadResponseDTO> GenerateGetResponseAsync(Client client, CancellationToken cancellationToken = default);
     Task<ClientResponseDTO> GenerateRegisterResponseAsync(DynamicClientManagementClientResult registrationClientResult, CancellationToken cancellationToken = default);
 }
+
