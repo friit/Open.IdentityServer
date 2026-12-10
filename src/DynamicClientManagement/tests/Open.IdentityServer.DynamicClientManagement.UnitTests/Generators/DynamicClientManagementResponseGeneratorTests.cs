@@ -68,7 +68,7 @@ public class DynamicClientManagementResponseGeneratorTests
     }
 
     [Fact]
-    public async Task generate_response_when_enabled_was_requested_should_include_enabled_in_additional_data()
+    public async Task generate_response_uses_the_mapped_enabled_setting()
     {
         var registrationResult = new DynamicClientManagementClientResult
         {
@@ -104,10 +104,10 @@ public class DynamicClientManagementResponseGeneratorTests
                 AllowedGrantTypes = new[] { "authorization_code" },
                 Properties = new Dictionary<string, string>
                 {
-                    ["__dcm_property:foo"] = JsonSerializer.Serialize("bar"),
-                    ["__dcm_property:bar"] = JsonSerializer.Serialize("foo"),
-                    ["__dcm_property:software_id"] = "software-id",
-                    ["__dcm_property:software_version"] = "1.0"
+                    ["dynamic_client:metadata:foo"] = JsonSerializer.Serialize("bar"),
+                    ["dynamic_client:metadata:bar"] = JsonSerializer.Serialize("foo"),
+                    ["software_statement:software_id"] = "software-id",
+                    ["software_statement:software_version"] = "1.0"
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,
@@ -135,7 +135,7 @@ public class DynamicClientManagementResponseGeneratorTests
         response.RedirectUris.Should().BeEquivalentTo(new[] { "https://example.com/callback" });
         response.GrantTypes.Should().BeEquivalentTo(new[] { "authorization_code" });
         response.TokenEndpointAuthMethod.Should().Be("client_secret_basic");
-        response.ResponseTypes.Should().BeEquivalentTo(new[] { "code" });
+        response.ResponseTypes.Should().Equal("code");
         response.SoftwareId.Should().Be("software-id");
         response.SoftwareVersion.Should().Be("1.0");
         response.AdditionalData["foo"].GetString().Should().Be("bar");
@@ -157,17 +157,18 @@ public class DynamicClientManagementResponseGeneratorTests
                 LogoUri = "https://client.example/logo.png",
                 Properties = new Dictionary<string, string>
                 {
-                    ["__dcm_property:contacts"] = JsonSerializer.Serialize(new[] { "ops@example.com" }),
-                    ["__dcm_property:tos_uri"] = "https://client.example/tos",
-                    ["__dcm_property:policy_uri"] = "https://client.example/policy",
-                    ["__dcm_property:jwks_uri"] = "https://client.example/jwks",
-                    ["__dcm_property:jwks"] = JsonSerializer.Serialize(new { keys = Array.Empty<object>() }),
-                    ["__dcm_property:software_id"] = "software-id",
-                    ["__dcm_property:software_version"] = "1.0",
-                    ["__dcm_property:custom_metadata"] = JsonSerializer.Serialize("custom-value")
+                    ["dynamic_client:contacts"] = JsonSerializer.Serialize(new[] { "ops@example.com" }),
+                    ["dynamic_client:terms_of_service"] = "https://client.example/tos",
+                    ["dynamic_client:policy_uri"] = "https://client.example/policy",
+                    ["dynamic_client:jwks_uri"] = "https://client.example/jwks",
+                    ["dynamic_client:jwks"] = """{"keys":[{"kty":"RSA","n":"public","e":"AQAB"}]}""",
+                    ["software_statement:software_id"] = "software-id",
+                    ["software_statement:software_version"] = "1.0",
+                    ["dynamic_client:metadata:custom_metadata"] = JsonSerializer.Serialize("custom-value")
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,
+            ClientSecretExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
             OriginalRequestDto = new RegisterRequestDTO()
         };
 
@@ -181,9 +182,9 @@ public class DynamicClientManagementResponseGeneratorTests
         response.Contacts.Should().BeEquivalentTo(new[] { "ops@example.com" });
         response.TermsOfServiceUri.Should().Be("https://client.example/tos");
         response.PolicyUri.Should().Be("https://client.example/policy");
-        response.JsonWebKeySetUri.Should().Be("https://client.example/jwks");
-        response.JsonWebKeySet.Should().NotBeNull();
-        response.JsonWebKeySet!.Value.GetProperty("keys").GetArrayLength().Should().Be(0);
+        response.JsonWebKeySetUri.Should().BeNull();
+        response.JsonWebKeySet.Should().BeNull();
+        response.ClientSecretExpiresAt.Should().BeNull();
         response.SoftwareId.Should().Be("software-id");
         response.SoftwareVersion.Should().Be("1.0");
 
@@ -210,7 +211,7 @@ public class DynamicClientManagementResponseGeneratorTests
                 {
                     ["non_dcm_property"] = JsonSerializer.Serialize("should-not-be-returned"),
                     ["another_non_dcm_property"] = "not-valid-json-and-should-not-be-parsed",
-                    ["__dcm_property:custom_metadata"] = JsonSerializer.Serialize("custom-value")
+                    ["dynamic_client:metadata:custom_metadata"] = JsonSerializer.Serialize("custom-value")
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,
@@ -237,8 +238,8 @@ public class DynamicClientManagementResponseGeneratorTests
                 ClientId = "test-client",
                 Properties = new Dictionary<string, string>
                 {
-                    ["__dcm_property:dcm_token_hash"] = "not-valid-json-and-should-not-be-parsed",
-                    ["__dcm_property:custom_metadata"] = JsonSerializer.Serialize("custom-value")
+                    ["dynamic_client:metadata:dcm_token_hash"] = "not-valid-json-and-should-not-be-parsed",
+                    ["dynamic_client:metadata:custom_metadata"] = JsonSerializer.Serialize("custom-value")
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,
@@ -264,11 +265,11 @@ public class DynamicClientManagementResponseGeneratorTests
                 ClientId = "test-client",
                 Properties = new Dictionary<string, string>
                 {
-                    ["__dcm_property:vendor_string"] = JsonSerializer.Serialize("bar"),
-                    ["__dcm_property:vendor_bool"] = JsonSerializer.Serialize(true),
-                    ["__dcm_property:vendor_number"] = JsonSerializer.Serialize(10),
-                    ["__dcm_property:vendor_array"] = JsonSerializer.Serialize(new[] { "feature-a", "feature-b" }),
-                    ["__dcm_property:vendor_object"] = JsonSerializer.Serialize(new { mode = "strict" })
+                    ["dynamic_client:metadata:vendor_string"] = JsonSerializer.Serialize("bar"),
+                    ["dynamic_client:metadata:vendor_bool"] = JsonSerializer.Serialize(true),
+                    ["dynamic_client:metadata:vendor_number"] = JsonSerializer.Serialize(10),
+                    ["dynamic_client:metadata:vendor_array"] = JsonSerializer.Serialize(new[] { "feature-a", "feature-b" }),
+                    ["dynamic_client:metadata:vendor_object"] = JsonSerializer.Serialize(new { mode = "strict" })
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,
@@ -300,7 +301,7 @@ public class DynamicClientManagementResponseGeneratorTests
                 ClientId = "test-client",
                 Properties = new Dictionary<string, string>
                 {
-                    ["__dcm_property:foo"] = "bar"
+                    ["dynamic_client:metadata:foo"] = "bar"
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,

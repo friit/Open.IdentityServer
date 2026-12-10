@@ -21,6 +21,7 @@ using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Default;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.Models;
+using Open.IdentityServer.Storage.Services;
 using Open.IdentityServer.Stores;
 using Xunit;
 
@@ -34,6 +35,7 @@ public class DynamicClientManagementServiceTests
     private readonly DynamicClientManagementOptions _options;
     private readonly DynamicClientManagementService _subject;
     private readonly IDynamicClientManagementStore _store;
+    private readonly IDynamicClientManagementTokenStore _tokenStore;
     private readonly IHttpContextAccessor _httpContextAccessor;
 
     public DynamicClientManagementServiceTests()
@@ -51,8 +53,11 @@ public class DynamicClientManagementServiceTests
         _httpContextAccessor = Mock.Of<IHttpContextAccessor>(a => a.HttpContext == httpContext);
         
         _store = Mock.Of<IDynamicClientManagementStore>();
+        _tokenStore = Mock.Of<IDynamicClientManagementTokenStore>();
         _subject = new DynamicClientManagementService(
             _store,
+            _tokenStore,
+            new DefaultClientMetadataMapper(),
             _httpContextAccessor,
             Options.Create(_options),
             NullLogger<DynamicClientManagementService>.Instance);
@@ -223,7 +228,12 @@ public class DynamicClientManagementServiceTests
         var createdSecret = generatedSecrets.SingleOrDefault(s => s.Type == SharedSecretType);
         createdSecret.Should().NotBeNull();
         
-        result.Client.Properties["__dcm_property:dcm_token_hash"].Should().Be(expectedTokenHash);
+        Mock.Get(_tokenStore).Verify(store => store.StoreAsync(
+            It.Is<DynamicClientManagementToken>(token => token.ClientId == result.Client.ClientId &&
+                token.TokenHash == expectedTokenHash && token.CreatedAt == result.ClientIdIssuedAt),
+            TestContext.Current.CancellationToken), Times.Once);
+        result.Client.Properties.Values.Should().NotContain(expectedTokenHash);
+        result.Client.Properties.Values.Should().NotContain(registrationAccessToken);
         
         result.Client.ClientName.Should().Be("client_name");
         result.Client.ClientUri.Should().Be("client_uri");
@@ -270,14 +280,54 @@ public class DynamicClientManagementServiceTests
         result.Client.DeviceCodeLifetime.Should().Be(1);
         result.Client.AllowedCorsOrigins.Should().BeEquivalentTo(new[] { "https://cors.test" });
         
-        result.Client.Properties["__dcm_property:contacts"].Should().Be(JsonSerializer.Serialize(new[] { "contact" }));
-        result.Client.Properties["__dcm_property:tos_uri"].Should().Be("https://client.test/tos");
-        result.Client.Properties["__dcm_property:policy_uri"].Should().Be("policy_uri");
-        result.Client.Properties["__dcm_property:software_id"].Should().Be("software_id");
-        result.Client.Properties["__dcm_property:software_version"].Should().Be("software_version");
+        var properties = new ClientPropertyAccessor(result.Client);
+        properties.Contacts.Should().Equal("contact");
+        properties.TermsOfService.Should().Be("https://client.test/tos");
+        properties.PolicyUri.Should().Be("policy_uri");
+        properties.SoftwareId.Should().Be("software_id");
+        properties.SoftwareVersion.Should().Be("software_version");
     
         result.RegistrationClientUri.Should().Be($"https://localhost/connect/register/{result.Client.ClientId}");
         result.OriginalRequestDto.Should().Be(request);
+    }
+
+    [Fact]
+    public async Task register_when_token_store_fails_does_not_save_the_client()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var failure = new InvalidOperationException("Token store unavailable.");
+        Mock.Get(_tokenStore)
+            .Setup(store => store.StoreAsync(It.IsAny<DynamicClientManagementToken>(), cancellationToken))
+            .ThrowsAsync(failure);
+
+        Func<Task> register = () => _subject.RegisterAsync(new RegisterRequestDTO(), cancellationToken);
+        (await register.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+
+        Mock.Get(_store).Verify(store => store.RegisterClientAsync(It.IsAny<Client>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task register_when_client_save_is_cancelled_revokes_the_saved_token()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var failure = new OperationCanceledException(cancellation.Token);
+        DynamicClientManagementToken? storedToken = null;
+        Mock.Get(_tokenStore)
+            .Setup(store => store.StoreAsync(It.IsAny<DynamicClientManagementToken>(), cancellation.Token))
+            .Callback<DynamicClientManagementToken, CancellationToken>((token, _) => storedToken = token)
+            .Returns(Task.CompletedTask);
+        Mock.Get(_store)
+            .Setup(store => store.RegisterClientAsync(It.IsAny<Client>(), cancellation.Token))
+            .Callback(() => cancellation.Cancel())
+            .ThrowsAsync(failure);
+
+        Func<Task> register = () => _subject.RegisterAsync(new RegisterRequestDTO(), cancellation.Token);
+        (await register.Should().ThrowAsync<OperationCanceledException>()).Which.Should().BeSameAs(failure);
+
+        storedToken.Should().NotBeNull();
+        Mock.Get(_tokenStore).Verify(
+            store => store.RevokeAsync(storedToken!.ClientId, storedToken.TokenHash, CancellationToken.None), Times.Once);
     }
 
     private static string HashSharedSecret(string sharedSecret)

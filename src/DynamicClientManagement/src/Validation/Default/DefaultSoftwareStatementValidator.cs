@@ -56,17 +56,30 @@ public class DefaultSoftwareStatementValidator : ISoftwareStatementValidator
             );
         }
         
+        var issuer = softwareStatement.Issuer;
         var validationOptions = _options.Value.SoftwareStatementSignatureValidationOptions;
-        var hasJwksUri = validationOptions.IssuerJwksUris.ContainsKey(softwareStatement.Issuer);
+        var hasConfiguredKeys = validationOptions.IssuerSigningKeys.TryGetValue(issuer, out var configuredKeys);
+        var hasConfiguredJwks = validationOptions.IssuerJwksUris.TryGetValue(issuer, out var jwksUri);
+        var isApprovedIssuer = hasConfiguredKeys || hasConfiguredJwks;
+        if (!isApprovedIssuer)
+        {
+            _logger.LogWarning("Software Statement issuer is not approved: {issuer}", issuer);
+            return new SoftwareStatementValidationResult(
+                softwareStatement,
+                new SoftwareStatementUnapprovedIssuerError(issuer));
+        }
+
         var forceJwksRefresh = false;
 
         while (true)
         {
-            var signingKeys = await GetSigningKeysAsync(
-                softwareStatement.Issuer,
-                validationOptions,
-                forceJwksRefresh,
-                cancellationToken);
+            var signingKeys = configuredKeys?.ToList() ?? [];
+            if (jwksUri is not null)
+            {
+                var jwksKeys = await GetJsonWebKeySetKeysAsync(
+                    issuer, jwksUri, validationOptions.JwksCacheDuration, forceJwksRefresh, cancellationToken);
+                signingKeys.AddRange(jwksKeys);
+            }
 
             if (signingKeys.Count == 0)
             {
@@ -81,10 +94,10 @@ public class DefaultSoftwareStatementValidator : ISoftwareStatementValidator
             var validationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
-                ValidIssuer = softwareStatement.Issuer,
+                ValidIssuer = issuer,
                 ValidateAudience = false,
-                RequireSignedTokens = _options.Value.RequireValidSoftwareStatementSignature,
-                ValidateIssuerSigningKey = _options.Value.RequireValidSoftwareStatementSignature,
+                RequireSignedTokens = true,
+                ValidateIssuerSigningKey = true,
                 IssuerSigningKeys = signingKeys,
                 RequireExpirationTime = validationOptions.ValidateLifetime,
                 ValidateLifetime = validationOptions.ValidateLifetime,
@@ -122,7 +135,7 @@ public class DefaultSoftwareStatementValidator : ISoftwareStatementValidator
                     new SoftwareStatementInvalidLifetimeError()
                 );
             }
-            catch (SecurityTokenInvalidSignatureException) when (!forceJwksRefresh && hasJwksUri)
+            catch (SecurityTokenInvalidSignatureException) when (!forceJwksRefresh && jwksUri is not null)
             {
                 _logger.LogWarning("Software Statement signature is invalid. Refreshing JWKS.");
                 forceJwksRefresh = true;
@@ -150,39 +163,13 @@ public class DefaultSoftwareStatementValidator : ISoftwareStatementValidator
         return new SoftwareStatementValidationResult(softwareStatement);
     }
 
-    private async Task<ICollection<SecurityKey>> GetSigningKeysAsync(
-        string issuer,
-        SoftwareStatementSignatureValidationOptions validationOptions,
-        bool forceJwksRefresh,
-        CancellationToken cancellationToken)
-    {
-        var signingKeys = new List<SecurityKey>();
-        if (validationOptions.IssuerSigningKeys.TryGetValue(issuer, out var configuredKeys))
-        {
-            signingKeys.AddRange(configuredKeys);
-        }
-
-        var jwksKeys = await GetJsonWebKeySetKeysAsync(
-            issuer,
-            validationOptions,
-            forceJwksRefresh,
-            cancellationToken);
-        signingKeys.AddRange(jwksKeys);
-
-        return signingKeys;
-    }
-
     private async Task<ICollection<SecurityKey>> GetJsonWebKeySetKeysAsync(
         string issuer,
-        SoftwareStatementSignatureValidationOptions validationOptions,
+        Uri jwksUri,
+        TimeSpan cacheDuration,
         bool forceRefresh,
         CancellationToken cancellationToken)
     {
-        if (!validationOptions.IssuerJwksUris.TryGetValue(issuer, out var jwksUri))
-        {
-            return [];
-        }
-
         var cacheKey = $"{JwksCacheKeyPrefix}:{issuer}";
         if (forceRefresh)
         {
@@ -193,7 +180,7 @@ public class DefaultSoftwareStatementValidator : ISoftwareStatementValidator
         {
             var keys = await _cache.GetOrCreateAsync(cacheKey, async entry =>
             {
-                entry.AbsoluteExpirationRelativeToNow = validationOptions.JwksCacheDuration;
+                entry.AbsoluteExpirationRelativeToNow = cacheDuration;
 
                 var httpClient = _httpClientFactory.CreateClient();
                 var jwks = await httpClient.GetStringAsync(jwksUri, cancellationToken);

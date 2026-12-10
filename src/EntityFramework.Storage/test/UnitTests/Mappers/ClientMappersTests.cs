@@ -26,6 +26,22 @@ public class ClientMappersTests
     }
 
     [Fact]
+    public void Can_Map_Client_Without_Redirect_Uris()
+    {
+        var model = new Client
+        {
+            AllowedGrantTypes = [Open.IdentityServer.Models.GrantType.ClientCredentials],
+            RedirectUris = null!,
+            PostLogoutRedirectUris = null!
+        };
+
+        var entity = model.ToEntity();
+
+        entity.RedirectUris.Should().BeEmpty();
+        entity.PostLogoutRedirectUris.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Properties_Map()
     {
         var model = new Client()

@@ -74,6 +74,25 @@ public class RegisterEndpointTests
     }
 
     [Fact]
+    public async Task process_when_POST_is_insecure_rejects_before_parsing_or_registering()
+    {
+        _context.Request.Scheme = "http";
+
+        await _subject.ProcessRegistrationAsync(_context);
+
+        _context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        ExpectNoCacheJsonResponse(_context);
+        var response = await ReadResponseJsonAsync(_context);
+        response.GetProperty("error").GetString().Should().Be("invalid_request");
+        Mock.Get(_parser).Verify(
+            parser => parser.ParseRegisterRequestAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        Mock.Get(_service).Verify(
+            service => service.RegisterAsync(It.IsAny<RegisterRequestDTO>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
     public async Task process_when_GET_and_invalid_token_expect_401()
     {
         _context.Request.Method = "GET";
@@ -525,7 +544,7 @@ public class RegisterEndpointTests
         var response = await ReadResponseJsonAsync<ClientResponseDTO>(_context);
         response.Should().BeEquivalentTo(
             registerResponse,
-            options => options.Excluding(x => x.AdditionalData));
+            options => options.Excluding(x => x.AdditionalData).Excluding(x => x.AdditionalMetadata));
         
         response.AdditionalData.Should().ContainKey("custom_metadata");
         response.AdditionalData["custom_metadata"]
@@ -539,6 +558,7 @@ public class RegisterEndpointTests
     {
         _context = new DefaultHttpContext();
         _context.Request.Method = "POST";
+        _context.Request.Scheme = "https";
         _context.Request.ContentType = "application/json";
         _context.Response.Body = new MemoryStream();
         

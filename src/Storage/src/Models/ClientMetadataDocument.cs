@@ -138,7 +138,7 @@ public record ClientMetadataDocument
     /// symmetric key values. The <c>jwks_uri</c> and <c>jwks</c> parameters must not be used together.
     /// </remarks>
     [JsonPropertyName("jwks_uri")]
-    public string? JsonWebKeySetUri { get; set; }
+    public virtual string? JsonWebKeySetUri { get; set; }
 
     /// <summary>
     /// OPTIONAL. Client's JSON Web Key Set document, passed by value.
@@ -150,7 +150,7 @@ public record ClientMetadataDocument
     /// The <c>jwks_uri</c> and <c>jwks</c> parameters must not be used together.
     /// </remarks>
     [JsonPropertyName("jwks")]
-    public JsonElement? JsonWebKeySet { get; set; }
+    public virtual JsonElement? JsonWebKeySet { get; set; }
 
     /// <summary>
     /// Identifier for the software that comprises a client.
@@ -169,7 +169,7 @@ public record ClientMetadataDocument
     /// Optionally signed.
     /// </summary>
     [JsonPropertyName("software_statement")]
-    public string? SoftwareStatement { get; set; }
+    public virtual string? SoftwareStatement { get; set; }
 
     // OpenID Connect Dynamic Client Management
 
@@ -499,7 +499,7 @@ public record ClientMetadataDocument
 
     /// <inheritdoc cref="Open.IdentityServer.Models.Client.PairWiseSubjectSalt" />
     [JsonPropertyName("pairwise_subject_salt")]
-    public string? PairwiseSubjectSalt { get; set; }
+    public virtual string? PairwiseSubjectSalt { get; set; }
 
     /// <inheritdoc cref="Open.IdentityServer.Models.Client.UserSsoLifetime" />
     [JsonPropertyName("user_sso_lifetime")]

@@ -1,5 +1,4 @@
-﻿using System.Text.Json;
-using Open.IdentityServer.DynamicClientManagement.Models;
+﻿using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
@@ -9,21 +8,10 @@ namespace Open.IdentityServer.DynamicClientManagement.Generators.Default;
 public class DynamicClientManagementResponseGenerator : IDynamicClientManagementResponseGenerator
 {
     private const string SharedSecretType = "SharedSecret";
-
-    // These properties are stored in Client.Properties but are mapped explicitly or kept internal
-    // rather than returned as additional metadata.
-    private static readonly HashSet<string> ExplicitlyMappedProperties = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> ProtectedMetadataNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        Constants.DynamicClientManagementProperties.TokenHash,
-        "client_id_issued_at",
-        Constants.ClientMetadata.Contacts,
-        Constants.ClientMetadata.TermsOfServiceUri,
-        Constants.ClientMetadata.PolicyUri,
-        Constants.ClientMetadata.JsonWebKeySetUri,
-        Constants.ClientMetadata.JsonWebKeySet,
-        Constants.ClientMetadata.TokenEndpointAuthMethod,
-        Constants.ClientMetadata.SoftwareId,
-        Constants.ClientMetadata.SoftwareVersion
+        "pairwise_subject_salt", "jwks", "jwks_uri", "software_statement",
+        "client_secret", "client_secret_expires_at"
     };
 
     private readonly IMapClientMetadataDocumentToClient _metadataMapper;
@@ -80,118 +68,48 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
     {
         cancellationToken.ThrowIfCancellationRequested();
     
-        var response = new ClientResponseDTO
+        var metadata = _metadataMapper.Map(registrationClientResult.Client);
+        var keySetUri = string.IsNullOrWhiteSpace(metadata.JsonWebKeySetUri) ? null : metadata.JsonWebKeySetUri;
+        return Task.FromResult(new ClientResponseDTO(metadata)
         {
-            ClientName = registrationClientResult.Client.ClientName,
             ClientId = registrationClientResult.Client.ClientId,
             ClientSecret = registrationClientResult.ClientSecret,
             ClientIdIssuedAt = registrationClientResult.ClientIdIssuedAt.ToUnixTimeSeconds(),
-            ClientSecretExpiresAt = registrationClientResult.ClientSecretExpiresAt?.ToUnixTimeSeconds(),
+            ClientSecretExpiresAt = registrationClientResult.ClientSecret is null
+                ? null
+                : registrationClientResult.ClientSecretExpiresAt?.ToUnixTimeSeconds(),
             RegistrationAccessToken = registrationClientResult.RegistrationAccessToken,
             RegistrationClientUri = registrationClientResult.RegistrationClientUri,
-            RedirectUris = registrationClientResult.Client.RedirectUris?.ToArray(),
-            GrantTypes = registrationClientResult.Client.AllowedGrantTypes?.ToArray(),
-            //TODO: Better way to presist this? techincally the default here is fragile
-            TokenEndpointAuthMethod = registrationClientResult.OriginalRequestDto.TokenEndpointAuthMethod,
-            ResponseTypes = registrationClientResult.OriginalRequestDto.ResponseTypes?.ToArray(),
-            ClientUri = registrationClientResult.Client.ClientUri,
-            LogoUri = registrationClientResult.Client.LogoUri,
-            Contacts = GetContacts(registrationClientResult.Client),
-            TermsOfServiceUri = GetProperty(registrationClientResult.Client, Constants.ClientMetadata.TermsOfServiceUri),
-            PolicyUri = GetProperty(registrationClientResult.Client, Constants.ClientMetadata.PolicyUri),
-            JsonWebKeySetUri = GetProperty(registrationClientResult.Client, Constants.ClientMetadata.JsonWebKeySetUri),
-            JsonWebKeySet = GetJsonProperty(registrationClientResult.Client, Constants.ClientMetadata.JsonWebKeySet),
-            SoftwareId = GetProperty(registrationClientResult.Client, Constants.ClientMetadata.SoftwareId),
-            SoftwareVersion = GetProperty(registrationClientResult.Client, Constants.ClientMetadata.SoftwareVersion),
-            
-        };
-
-        if (registrationClientResult.Client.AllowedScopes != null && registrationClientResult.Client.AllowedScopes.Any())
-        {
-            response.Scope = string.Join(" ", registrationClientResult.Client.AllowedScopes);
-        }
-    
-        if (registrationClientResult.OriginalRequestDto.Enabled.HasValue)
-        {
-            response.Enabled = registrationClientResult.Client.Enabled;
-        }
-        
-        var additionalData = ExtractAdditionalData(registrationClientResult.Client);
-        
-        foreach (var property in additionalData)
-        {
-            response.AdditionalData[property.Name] = ParseJsonProperty(property.Name, property.Value);
-        }
-        
-        return Task.FromResult(response);
-    }
-    
-    private static IEnumerable<(string Name, string Value)> ExtractAdditionalData(Client client)
-    {
-        var additionalData = client.Properties
-            .Where(property => property.Key.StartsWith(
-                Constants.DynamicClientManagementProperties.InternalPropertyPrefix,
-                StringComparison.Ordinal))
-            .Select(property => (
-                Name: property.Key[Constants.DynamicClientManagementProperties.InternalPropertyPrefix.Length..],
-                Value: property.Value))
-            .Where(property => !ExplicitlyMappedProperties.Contains(property.Name));
-        
-        return additionalData;
+            SoftwareStatement = registrationClientResult.AppliedSoftwareStatement,
+            ResponseTypes = metadata.ResponseTypes ?? GetRegisteredResponseTypes(registrationClientResult.Client),
+            JsonWebKeySetUri = keySetUri,
+            JsonWebKeySet = keySetUri is null && metadata.JsonWebKeySet is { } keySet
+                ? DefaultClientMetadataMapper.GetPublicJsonWebKeySet(keySet)
+                : null,
+            AdditionalMetadata = metadata.AdditionalMetadata
+                ?.Where(property => !ProtectedMetadataNames.Contains(property.Key))
+                .ToDictionary(property => property.Key, property => property.Value, StringComparer.Ordinal)
+        });
     }
 
-    private static JsonElement ParseJsonProperty(string propertyName, string value)
+    private static string[] GetRegisteredResponseTypes(Client client)
     {
-        try
+        var grantTypes = client.AllowedGrantTypes;
+        if (grantTypes.Contains(GrantType.AuthorizationCode))
         {
-            using var document = JsonDocument.Parse(value);
-            return document.RootElement.Clone();
-        }
-        catch (JsonException ex)
-        {
-            throw new InvalidOperationException(
-                $"Client property '{propertyName}' must contain valid JSON metadata.",
-                ex);
-        }
-    }
-
-    private static string? GetProperty(Client client, string propertyName)
-    {
-        return client.Properties.TryGetValue(
-            Constants.DynamicClientManagementProperties.InternalPropertyPrefix + propertyName,
-            out var value)
-            ? value
-            : null;
-    }
-
-    private static string[]? GetContacts(Client client)
-    {
-        var value = GetProperty(client, Constants.ClientMetadata.Contacts);
-        if (value is null)
-        {
-            return null;
+            return ["code"];
         }
 
-        try
+        if (grantTypes.Contains(GrantType.Hybrid))
         {
-            return JsonSerializer.Deserialize<string[]>(value);
-        }
-        catch (JsonException ex)
-        {
-            throw new InvalidOperationException(
-                "Client property 'contacts' must contain a valid JSON string array.",
-                ex);
-        }
-    }
-
-    private static JsonElement? GetJsonProperty(Client client, string propertyName)
-    {
-        var value = GetProperty(client, propertyName);
-        if (value is null)
-        {
-            return null;
+            return client.AllowAccessTokensViaBrowser ? ["code id_token", "code token", "code id_token token"] : ["code id_token"];
         }
 
-        return ParseJsonProperty(propertyName, value);
+        if (grantTypes.Contains(GrantType.Implicit))
+        {
+            return client.AllowAccessTokensViaBrowser ? ["id_token", "token", "id_token token"] : ["id_token"];
+        }
+
+        return [];
     }
 }

@@ -11,7 +11,7 @@ public class RegistrationRequestValidationResult
     public bool IsError => Errors.Length != 0;
     public ValidationError[] Errors { get; private set; }
 
-    public RegisterRequestDTO? RequestDto { get; private set; }
+    public RegisterRequestDTO RequestDto { get; }
 
     public RegistrationRequestValidationResult(RegisterRequestDTO requestDto)
     {

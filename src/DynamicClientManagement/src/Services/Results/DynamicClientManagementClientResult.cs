@@ -17,6 +17,7 @@ public sealed record DynamicClientManagementClientResult
     public DateTimeOffset? ClientSecretExpiresAt { get; init; }
     public string? RegistrationAccessToken { get; init; }
     public string? RegistrationClientUri { get; init; }
+    public string? AppliedSoftwareStatement { get; init; }
     public RegisterRequestDTO OriginalRequestDto { get; init; }
 }
 

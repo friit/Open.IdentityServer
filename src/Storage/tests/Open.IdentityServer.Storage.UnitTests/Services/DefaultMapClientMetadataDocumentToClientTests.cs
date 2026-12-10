@@ -90,6 +90,8 @@ public class DefaultClientMetadataMapperTests
     public void map_client_projects_only_public_keys_from_stored_secrets()
     {
         var client = new Client { ClientId = "client-id" };
+        client.Properties["dynamic_client:jwks"] = "obsolete key metadata";
+        client.Properties["dynamic_client:jwks_uri"] = "https://client.test/jwks";
         var properties = new ClientPropertyAccessor(client);
         properties.SetAdditionalMetadata("dcm_token_hash", JsonSerializer.Serialize("stored-hash"));
         properties.SetAdditionalMetadata("registration_access_token", JsonSerializer.Serialize("stored-token"));
@@ -110,10 +112,33 @@ public class DefaultClientMetadataMapperTests
         result.TryGetProperty("dcm_token_hash", out _).Should().BeFalse();
         result.TryGetProperty("registration_access_token", out _).Should().BeFalse();
         result.TryGetProperty("client_secret", out _).Should().BeFalse();
+        result.GetProperty("jwks_uri").ValueKind.Should().Be(JsonValueKind.Null);
         var keys = result.GetProperty("jwks").GetProperty("keys");
         keys.GetArrayLength().Should().Be(1);
         keys[0].GetProperty("n").GetString().Should().Be("public");
         keys[0].TryGetProperty("d", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void map_does_not_store_key_set_metadata_in_client_properties()
+    {
+        var client = _subject.Map(new ClientMetadataDocument
+        {
+            TokenEndpointAuthMethod = "client_secret_post",
+            JsonWebKeySetUri = "https://client.test/jwks",
+            JsonWebKeySet = JsonSerializer.Deserialize<JsonElement>("""
+                {"keys":[{"kty":"RSA","n":"public","e":"AQAB","d":"private"},{"kty":"oct","k":"symmetric"}]}
+                """)
+        });
+
+        client.ClientSecrets.Should().BeEmpty();
+        client.Properties.Should().NotContainKey("dynamic_client:jwks");
+        client.Properties.Should().NotContainKey("dynamic_client:jwks_uri");
+        var result = _subject.Map(client);
+
+        result.TokenEndpointAuthMethod.Should().Be("client_secret_post");
+        result.JsonWebKeySet.Should().BeNull();
+        result.JsonWebKeySetUri.Should().BeNull();
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026, Rock Solid Knowledge Ltd
+// Copyright (c) 2026, Rock Solid Knowledge Ltd
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System;
@@ -24,6 +24,7 @@ using Open.IdentityServer.DynamicClientManagement.Validation.Models;
 using Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 using System.Text.Json;
 using Xunit;
+using GrantType = Open.IdentityServer.Models.GrantType;
 
 namespace Open.IdentityServer.DynamicClientManagement.UnitTests.Validation.Default;
 
@@ -114,11 +115,19 @@ public class DefaultDynamicClientManagementValidatorTests
         result.Should().BeFalse();
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(null)]
+    [InlineData(GrantType.AuthorizationCode)]
+    [InlineData(GrantType.Implicit)]
+    [InlineData(GrantType.Hybrid)]
     [Trait("Category", Category)]
-    public async Task validate_when_redirect_uris_are_missing_should_return_failure()
+    public async Task validate_when_redirect_uris_are_missing_for_a_redirect_flow_should_return_failure(string? grantType)
     {
-        var registerRequest = CreateRegisterRequest(r => r.RedirectUris = null);
+        var registerRequest = CreateRegisterRequest(r =>
+        {
+            r.GrantTypes = grantType is null ? null : [grantType];
+            r.RedirectUris = null;
+        });
         
         var result = await _subject.ValidateRegisterRequestAsync(CreateParseResult(registerRequest), CancellationToken.None);
 
@@ -241,7 +250,7 @@ public class DefaultDynamicClientManagementValidatorTests
         var result = await _subject.ValidateRegisterRequestAsync(CreateParseResult(registerRequest), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
-        //AssertSingleError<JsonWebKeySetRequiredError>(result.Errors, "invalid_client_metadata: jwks must be provided when token_endpoint_auth_method is 'private_key_jwt'.");
+        AssertSingleError<JsonWebKeySetRequiredError>(result.Errors);
     }
 
     [Fact]
@@ -256,7 +265,7 @@ public class DefaultDynamicClientManagementValidatorTests
         var result = await _subject.ValidateRegisterRequestAsync(CreateParseResult(registerRequest), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
-        AssertSingleError<JsonWebKeySetDisallowedError>(result.Errors);
+        AssertSingleError<JsonWebKeySetRequiresPrivateKeyJwtError>(result.Errors);
     }
 
     [Fact]
@@ -384,7 +393,7 @@ public class DefaultDynamicClientManagementValidatorTests
         var result = await _subject.ValidateRegisterRequestAsync(CreateParseResult(registerRequest), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
-        result.Errors.Count(error => error is LifetimeInvalidError).Should().Be(8);
+        result.Errors.Count(error => error is ServerControlledMetadataFieldError).Should().Be(8);
     }
 
     [Fact]
@@ -616,27 +625,26 @@ public class DefaultDynamicClientManagementValidatorTests
             RedirectUris = ["https://redirect.test/callback"],
             TokenEndpointAuthMethod = "client_secret_basic",
             GrantTypes = ["grant_type"],
-            ResponseTypes = ["response_type"],
+
             ClientName = "client_name",
             Scope = "scope1 scope2",
             Contacts = ["contact"],
-            LogoUri = "logo_uri",
+            LogoUri = "https://client.test/logo.png",
             AdditionalMetadata = new Dictionary<string, JsonElement>
             {
                 { "custom_metadata", JsonDocument.Parse("\"value\"").RootElement.Clone() }
             },
-            ApplicationType = "web",
+
             BackChannelLogoutSessionRequired = true,
             FrontChannelLogoutSessionRequired = true,
             FrontChannelLogoutUri = "https://logout.test/frontchannel",
             BackChannelLogoutUri = "https://logout.test/backchannel",
             PostLogoutRedirectUris = ["https://redirect.test/postlogout"],
-            JsonWebKeySetUri = "https://client.test/jwks",
             ClientUri = "https://client.test",
             PolicyUri = "https://client.test/policy",
-            DefaultAcrValues = ["default_acr_value"],
+
             DefaultMaxAge = 100,
-            RequireAuthTime = true,
+
             InitiateLoginUri = "https://client.test/initiate_login",
             SoftwareId = "software_id",
             SoftwareVersion = "software_version",

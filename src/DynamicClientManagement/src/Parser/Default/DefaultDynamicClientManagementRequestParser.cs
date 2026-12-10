@@ -134,7 +134,7 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
         {
             softwareStatementJwt = new JwtSecurityToken(softwareStatement);
         }
-        catch (Exception exception) when (exception is SecurityTokenException or ArgumentException)
+        catch (Exception exception) when (exception is SecurityTokenException or ArgumentException or FormatException)
         {
             _logger.LogError(exception, "Invalid SoftwareStatement.");
             
@@ -159,17 +159,17 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
         {
             softwareStatementJson = JsonNode.Parse(Base64UrlEncoder.Decode(softwareStatementJwt.EncodedPayload)) as JsonObject;
         }
-        catch (JsonException jsonException)
+        catch (Exception exception) when (exception is JsonException or FormatException)
         {
             throw new DynamicClientManagementParseException(
-                Constants.RegisterErrors.InvalidRequest,
-                $"Invalid SoftwareStatement payload: {jsonException.Message}");
+                Constants.RegisterErrors.InvalidSoftwareStatement,
+                $"Invalid SoftwareStatement payload: {exception.Message}");
         }
 
         if (softwareStatementJson is null)
         {
             throw new DynamicClientManagementParseException(
-                Constants.RegisterErrors.InvalidRequest,
+                Constants.RegisterErrors.InvalidSoftwareStatement,
                 "SoftwareStatement payload must contain a JSON object.");
         }
 
@@ -204,7 +204,7 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
         }
 
         throw new DynamicClientManagementParseException(
-            Constants.RegisterErrors.InvalidRequest,
+            Constants.RegisterErrors.InvalidSoftwareStatement,
             "software_statement must be a string.");
     }
 

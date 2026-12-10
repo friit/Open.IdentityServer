@@ -80,7 +80,21 @@ public class DefaultSoftwareStatementValidatorTests
         var result = await _subject.ValidateAsync(token, CancellationToken.None);
 
         result.IsError.Should().BeTrue();
+        result.Error.Should().BeOfType<SoftwareStatementUnapprovedIssuerError>();
+        result.Error!.Error.Should().Be("unapproved_software_statement");
+    }
+
+    [Fact]
+    public async Task validate_when_configured_issuer_has_no_keys_should_return_invalid_software_statement()
+    {
+        _options.SoftwareStatementSignatureValidationOptions.IssuerSigningKeys["issuer"] = [];
+        var token = CreateSoftwareStatement("issuer", _signingKey);
+
+        var result = await _subject.ValidateAsync(token, TestContext.Current.CancellationToken);
+
+        result.IsError.Should().BeTrue();
         result.Error.Should().BeOfType<SoftwareStatementNoSigningKeysFoundError>();
+        result.Error!.Error.Should().Be("invalid_software_statement");
     }
 
     [Fact]
@@ -94,6 +108,7 @@ public class DefaultSoftwareStatementValidatorTests
 
         result.IsError.Should().BeTrue();
         result.Error.Should().BeOfType<SoftwareStatementInvalidSignatureError>();
+        result.Error!.Error.Should().Be("invalid_software_statement");
     }
 
     [Fact]

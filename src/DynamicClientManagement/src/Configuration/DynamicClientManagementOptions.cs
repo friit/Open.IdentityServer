@@ -17,15 +17,19 @@ public class DynamicClientManagementOptions
     public bool RequireValidSoftwareStatement { get; set; } = false;
     
     /// <summary>
-    /// If true, the software statement must contain a valid signature.
-    /// </summary>
-    public bool RequireValidSoftwareStatementSignature { get; set; } = true;
-
-    /// <summary>
     /// Configures the built-in software statement signature validator.
     /// Custom ISoftwareStatementSignatureValidator implementations may ignore these settings.
     /// </summary>
     public SoftwareStatementSignatureValidationOptions SoftwareStatementSignatureValidationOptions { get; } = new();
+
+    /// <summary>
+    /// Names of additional metadata fields accepted by POST registration. Names are case-sensitive.
+    /// </summary>
+    /// <remarks>
+    /// This extends the built-in metadata allowlist. Server-controlled and unsupported fields still follow
+    /// their built-in validation rules.
+    /// </remarks>
+    public HashSet<string> AllowedAdditionalMetadataFields { get; } = new(StringComparer.Ordinal);
 
     public JsonSerializerOptions? ParserJsonSerializerOptions { get; set; }
     

@@ -1,10 +1,14 @@
-﻿// Copyright (c) 2026, Rock Solid Knowledge Ltd
+// Copyright (c) 2026, Rock Solid Knowledge Ltd
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Models;
@@ -150,6 +154,15 @@ public class RegisterEndpoint
             return;
         }
 
+        if (!context.Request.IsHttps)
+        {
+            await WriteErrorResultAsync(
+                context,
+                Constants.RegisterErrors.InvalidRequest,
+                "Dynamic client registration requires HTTPS.");
+            return;
+        }
+
         try
         {
             // Parse request
@@ -182,10 +195,13 @@ public class RegisterEndpoint
             }
 
             // Register client
-            var result = await _service.RegisterAsync(parseResult.RequestDto, context.RequestAborted);
+            var result = await _service.RegisterAsync(validationResult.RequestDto, context.RequestAborted);
 
             // Generate response DTO
-            var response = await _responseGenerator.GenerateRegisterResponseAsync(result, context.RequestAborted);
+            var response = await _responseGenerator.GenerateRegisterResponseAsync(result with
+            {
+                AppliedSoftwareStatement = parseResult.SoftwareStatement?.RawData
+            }, context.RequestAborted);
 
             // Write response
             await WriteCreatedResultAsync(context, response);
@@ -228,8 +244,19 @@ public class RegisterEndpoint
     /// </summary>
     /// <param name="context">The current HTTP context.</param>
     /// <param name="clientResponseDto">The response payload to return.</param>
-    protected Task WriteCreatedResultAsync(HttpContext context, ClientResponseDTO clientResponseDto) =>
-        WriteJsonResultAsync(context, clientResponseDto, HttpStatusCode.Created);
+    protected Task WriteCreatedResultAsync(HttpContext context, ClientResponseDTO clientResponseDto)
+    {
+        var hostOptions = context.RequestServices?.GetService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()
+            ?.Value.SerializerOptions ?? JsonSerializerOptions.Web;
+
+        var postOptions = new JsonSerializerOptions(hostOptions);
+        if (postOptions.DefaultIgnoreCondition == JsonIgnoreCondition.Never)
+        {
+            postOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+        }
+
+        return WriteJsonResultAsync(context, clientResponseDto, HttpStatusCode.Created, postOptions);
+    }
 
     /// <summary>
     /// Writes a successful client management response to the current HTTP response.
@@ -242,7 +269,8 @@ public class RegisterEndpoint
     private async Task WriteJsonResultAsync<TResponse>(
         HttpContext context,
         TResponse response,
-        HttpStatusCode statusCode)
+        HttpStatusCode statusCode,
+        JsonSerializerOptions? options = null)
     {
         context.Response.StatusCode = (int)statusCode;
 
@@ -250,9 +278,9 @@ public class RegisterEndpoint
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
 
-        await context.Response.WriteAsJsonAsync(response);
+        await context.Response.WriteAsJsonAsync(response, options);
     }
-    
+
     /// <summary>
     /// Writes an error response to the current HTTP response.
     /// </summary>

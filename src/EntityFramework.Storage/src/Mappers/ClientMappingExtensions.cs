@@ -164,7 +164,7 @@ public static class ClientMappingExtensions
                 RequireRequestObject = clientModel.RequireRequestObject,
                 AllowAccessTokensViaBrowser = clientModel.AllowAccessTokensViaBrowser,
                 RedirectUris = clientModel.RedirectUris?.Select(x => new ClientRedirectUri { RedirectUri = x }).ToList() ?? [],
-                PostLogoutRedirectUris = clientModel.PostLogoutRedirectUris.Select(x => new ClientPostLogoutRedirectUri { PostLogoutRedirectUri = x }).ToList() ?? [],
+                PostLogoutRedirectUris = clientModel.PostLogoutRedirectUris?.Select(x => new ClientPostLogoutRedirectUri { PostLogoutRedirectUri = x }).ToList() ?? [],
                 FrontChannelLogoutUri = clientModel.FrontChannelLogoutUri,
                 FrontChannelLogoutSessionRequired = clientModel.FrontChannelLogoutSessionRequired,
                 BackChannelLogoutUri = clientModel.BackChannelLogoutUri,

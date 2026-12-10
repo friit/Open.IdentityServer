@@ -25,6 +25,7 @@ public readonly struct ClientPropertyAccessor(Client client)
     private static readonly string TermsOfServiceProperty = DynamicClientPropertyPrefix + "terms_of_service";
     private static readonly string ContactsProperty = DynamicClientPropertyPrefix + "contacts";
     private static readonly string ClientIdIssuedAtProperty = DynamicClientPropertyPrefix + "client_id_issued_at";
+    private static readonly string TokenEndpointAuthMethodProperty = DynamicClientPropertyPrefix + "token_endpoint_auth_method";
     private static readonly string AdditionalMetadataPropertyPrefix = DynamicClientPropertyPrefix + "metadata:";
     
     /// <summary>
@@ -99,6 +100,13 @@ public readonly struct ClientPropertyAccessor(Client client)
                 client.Properties.Remove(ClientIdIssuedAtProperty);
             }
         }
+    }
+
+    /// <summary>The registered authentication method for the client's token endpoint requests.</summary>
+    public string TokenEndpointAuthMethod
+    {
+        get => GetStringPropertyOrEmpty(TokenEndpointAuthMethodProperty);
+        set => client.Properties[TokenEndpointAuthMethodProperty] = value;
     }
 
     /// <summary>

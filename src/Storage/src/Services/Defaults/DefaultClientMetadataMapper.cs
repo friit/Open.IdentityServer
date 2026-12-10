@@ -75,7 +75,7 @@ public class DefaultClientMetadataMapper : IMapClientMetadataDocumentToClient
 
         ApplyOpenIdentityServerParameters(document, client);
 
-        ApplyClientMetadataProperties(document, client);
+        ApplyClientMetadataProperties(document, client, tokenEndpointAuthMethod);
 
         return client;
     }
@@ -95,8 +95,9 @@ public class DefaultClientMetadataMapper : IMapClientMetadataDocumentToClient
             PostLogoutRedirectUris = client.PostLogoutRedirectUris?.ToArray(),
             GrantTypes = client.AllowedGrantTypes?.ToArray(),
             Scope = client.AllowedScopes is { Count: > 0 } ? string.Join(" ", client.AllowedScopes) : null,
-            TokenEndpointAuthMethod = GetTokenEndpointAuthMethod(client, jwkSecrets),
-            JsonWebKeySet = GetPublicJsonWebKeySet(jwkSecrets),
+            TokenEndpointAuthMethod = NullIfEmpty(properties.TokenEndpointAuthMethod)
+                ?? GetTokenEndpointAuthMethod(client, jwkSecrets),
+            JsonWebKeySet = GetPublicJsonWebKeySet(jwkSecrets.Select(secret => JsonSerializer.Deserialize<JsonElement>(secret.Value))),
             Contacts = properties.Contacts is { Length: > 0 } contacts ? contacts : null,
             PolicyUri = NullIfEmpty(properties.PolicyUri),
             TermsOfServiceUri = NullIfEmpty(properties.TermsOfService),
@@ -159,39 +160,61 @@ public class DefaultClientMetadataMapper : IMapClientMetadataDocumentToClient
         {
             if (!ReservedMetadataNames.Contains(name))
             {
-                metadata[name] = JsonSerializer.Deserialize<JsonElement>(value);
+                try
+                {
+                    metadata[name] = JsonSerializer.Deserialize<JsonElement>(value);
+                }
+                catch (JsonException ex)
+                {
+                    throw new InvalidOperationException($"Client property '{name}' must contain valid JSON metadata.", ex);
+                }
             }
         }
 
         return metadata.Count == 0 ? null : metadata;
     }
 
+    /// <summary>Projects an inline JSON Web Key Set to its public key fields.</summary>
+    /// <param name="keySet">The JSON Web Key Set to project.</param>
+    /// <returns>The public key set, or <see langword="null"/> when it has no supported public keys.</returns>
+    public static JsonElement? GetPublicJsonWebKeySet(JsonElement keySet) =>
+        GetPublicJsonWebKeySet(ReadKeys(keySet));
+
     /// <summary>
     /// Builds the client metadata JWKS from stored RSA, EC, and OKP keys.
     /// Copies only allowlisted public fields, omitting private key parameters and symmetric keys.
     /// </summary>
-    /// <param name="jwkSecrets">Stored secrets whose values each contain a JSON Web Key.</param>
+    /// <param name="keys">JSON Web Keys from registered metadata or stored client secrets.</param>
     /// <returns>A JSON object with a <c>keys</c> array, or <see langword="null"/> if no supported keys remain.</returns>
-    private static JsonElement? GetPublicJsonWebKeySet(IEnumerable<Secret> jwkSecrets)
+    private static JsonElement? GetPublicJsonWebKeySet(IEnumerable<JsonElement> keys)
     {
-        var publicKeys = jwkSecrets
-            .Select(secret => JsonSerializer.Deserialize<JsonElement>(secret.Value))
+        var publicKeys = keys
             .Where(key => key.ValueKind == JsonValueKind.Object &&
                           key.TryGetProperty("kty", out var type) &&
                           type.ValueKind == JsonValueKind.String &&
                           type.GetString() is "RSA" or "EC" or "OKP")
             .Select(key => key.EnumerateObject()
                 .Where(member => PublicJwkMembers.Contains(member.Name))
-                .ToDictionary(member => member.Name, member => member.Value, StringComparer.Ordinal))
+                .GroupBy(member => member.Name, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Last().Value, StringComparer.Ordinal))
             .ToArray();
 
         return publicKeys.Length == 0 ? null : JsonSerializer.SerializeToElement(new { keys = publicKeys });
     }
 
-    private static void ApplyClientMetadataProperties(ClientMetadataDocument document, Client client)
+    private static IEnumerable<JsonElement> ReadKeys(JsonElement keySet) =>
+        keySet.ValueKind == JsonValueKind.Object &&
+        keySet.TryGetProperty("keys", out var keys) &&
+        keys.ValueKind == JsonValueKind.Array
+            ? keys.EnumerateArray()
+            : [];
+
+    private static void ApplyClientMetadataProperties(
+        ClientMetadataDocument document, Client client, string tokenEndpointAuthMethod)
     {
         var properties = new ClientPropertyAccessor(client);
-        
+        properties.TokenEndpointAuthMethod = tokenEndpointAuthMethod;
+
         if (document.Contacts != null)
         {
             properties.Contacts = document.Contacts;
