@@ -361,6 +361,31 @@ public class DynamicClientManagementTokenStoreTests
             .Should().Contain("DynamicClientManagementTokens");
     }
 
+    [Fact]
+    public async Task revoke_all_should_revoke_only_matching_client_tokens_and_keep_existing_revocation_times()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var connection = await OpenConnectionAsync();
+        await using var context = CreateContext(connection);
+        await context.Database.EnsureCreatedAsync(cancellationToken);
+        var store = new DynamicClientManagementTokenStore(context);
+        var first = NewToken();
+        var second = NewToken();
+        var revoked = TokenWithValues();
+        var other = new DynamicClientManagementToken { ClientId = "CLIENT", TokenHash = NewHash() };
+        foreach (var token in new[] { first, second, revoked, other })
+        {
+            await store.StoreAsync(token, cancellationToken);
+        }
+
+        await store.RevokeAllAsync(first.ClientId, cancellationToken);
+
+        (await store.FindAsync(first.ClientId, first.TokenHash, cancellationToken))!.RevokedAt.Should().NotBeNull();
+        (await store.FindAsync(second.ClientId, second.TokenHash, cancellationToken))!.RevokedAt.Should().NotBeNull();
+        (await store.FindAsync(revoked.ClientId, revoked.TokenHash, cancellationToken))!.RevokedAt.Should().Be(revoked.RevokedAt);
+        (await store.FindAsync(other.ClientId, other.TokenHash, cancellationToken))!.RevokedAt.Should().BeNull();
+    }
+
     private static DynamicClientManagementToken NewToken() =>
         new() { ClientId = "client", TokenHash = NewHash() };
 

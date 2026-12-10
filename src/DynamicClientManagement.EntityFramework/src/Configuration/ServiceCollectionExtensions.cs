@@ -14,13 +14,13 @@ namespace Open.IdentityServer.DynamicClientManagement.EntityFramework.Configurat
 public static class ServiceCollectionExtensions
 {
     /// <summary>
-    /// Add Dynamic Client Management Store to the DI system.
+    /// Registers the EF dynamic client store. The default client lookup resolves this store in the same scope.
     /// </summary>
     /// <param name="services"></param>
     /// <returns></returns>
     public static IServiceCollection AddDynamicClientManagementStore(this IServiceCollection services)
     {
-        services.AddTransient<IDynamicClientManagementStore, DynamicClientManagementStore>();
+        services.AddScoped<IDynamicClientManagementStore, DynamicClientManagementStore>();
         return services;
     }
 

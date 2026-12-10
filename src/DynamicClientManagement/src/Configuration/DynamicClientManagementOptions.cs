@@ -11,6 +11,9 @@ public class DynamicClientManagementOptions
     
     public string RegisterPath { get; set; } = "/connect/register";
 
+    /// <summary>Enables clients to delete their own registrations using their registration access tokens.</summary>
+    public bool EnableClientDeletion { get; set; }
+
     /// <summary>
     /// If true, the software statement must contain a valid JWT.
     /// </summary>

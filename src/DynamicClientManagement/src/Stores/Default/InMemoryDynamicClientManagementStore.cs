@@ -16,21 +16,70 @@ public class InMemoryDynamicClientManagementStore : IDynamicClientManagementStor
 
     public Task<Client> FindClientByIdAsync(string clientId)
     {
-        var client = _clients.SingleOrDefault(candidate => candidate.ClientId == clientId);
-
-        return Task.FromResult(client!);
+        lock (_clients)
+        {
+            var client = _clients.SingleOrDefault(candidate => candidate.ClientId == clientId);
+            return Task.FromResult(client!);
+        }
     }
 
     public Task RegisterClientAsync(Client client, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        
-        if(_clients.Contains(client))
+        lock (_clients)
         {
-            throw new InvalidOperationException($"Client with id {client.ClientId} is already registered.");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_clients.Any(candidate => candidate.ClientId == client.ClientId))
+            {
+                throw new InvalidOperationException($"Client with id {client.ClientId} is already registered.");
+            }
+
+            _clients.Add(client);
         }
-        
-        _clients.Add(client);
+
         return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> UpdateClientAsync(Client client, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentException.ThrowIfNullOrWhiteSpace(client.ClientId);
+        lock (_clients)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var existing = _clients.SingleOrDefault(candidate => candidate.ClientId == client.ClientId);
+            if (existing is null)
+            {
+                return Task.FromResult(false);
+            }
+
+            if (!ReferenceEquals(existing, client))
+            {
+                _clients.Remove(existing);
+                try
+                {
+                    _clients.Add(client);
+                }
+                catch
+                {
+                    _clients.Add(existing);
+                    throw;
+                }
+            }
+
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> DeleteClientAsync(string clientId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        lock (_clients)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var client = _clients.SingleOrDefault(candidate => candidate.ClientId == clientId);
+            return Task.FromResult(client is not null && _clients.Remove(client));
+        }
     }
 }

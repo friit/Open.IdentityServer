@@ -16,6 +16,7 @@ using Open.IdentityServer.DynamicClientManagement.Parser;
 using Open.IdentityServer.DynamicClientManagement.Services;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.DynamicClientManagement.Validation;
+using Open.IdentityServer.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.Endpoints;
 
@@ -70,6 +71,13 @@ public class RegisterEndpoint
 
             context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
             context.Response.Headers.Allow = HttpMethods.Get;
+            return;
+        }
+
+        if (!context.Request.IsHttps)
+        {
+            await WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidRequest,
+                "Dynamic client registration lookup requires HTTPS.");
             return;
         }
         
@@ -135,6 +143,124 @@ public class RegisterEndpoint
     {
         context.Response.Headers.WWWAuthenticate = $"Bearer error=\"{Constants.RegisterErrors.InvalidToken}\"";
         return WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidToken, null, HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Deletes a registration authenticated by its registration access token.</summary>
+    public async Task ProcessDeleteAsync(HttpContext context, string clientId)
+    {
+        if (!HttpMethods.IsDelete(context.Request.Method))
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            context.Response.Headers.Allow = HttpMethods.Delete;
+            return;
+        }
+
+        if (_tokenStore is not IDynamicClientManagementTokenRevocationStore tokenStore)
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            context.Response.Headers.Allow = HttpMethods.Get;
+            return;
+        }
+
+        if (!context.Request.IsHttps)
+        {
+            await WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidRequest,
+                "Dynamic client deletion requires HTTPS.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            await WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidRequest, "A client identifier is required.");
+            return;
+        }
+
+        var cancellationToken = context.RequestAborted;
+        try
+        {
+            var token = await _registrationRequestParser.ParseDeleteRequestAsync(context, clientId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.Headers.WWWAuthenticate = "Bearer";
+                context.Response.Headers.CacheControl = "no-store";
+                context.Response.Headers.Pragma = "no-cache";
+                return;
+            }
+
+            if (!await _validator.ValidateTokenAsync(clientId, token, cancellationToken))
+            {
+                await WriteInvalidTokenResultAsync(context);
+                return;
+            }
+
+            if (!await _clientStore.DeleteClientAsync(clientId, cancellationToken))
+            {
+                await RevokeOrphanedTokenAsync(clientId, token);
+                await WriteInvalidTokenResultAsync(context);
+                return;
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError("Dynamic client deletion failed with {ExceptionType}.", exception.GetType().Name);
+            await WriteErrorResultAsync(context, Constants.RegisterErrors.ServerError,
+                "An error occurred processing the request.", HttpStatusCode.InternalServerError);
+            return;
+        }
+
+        await CleanUpDeletedClientAsync(context, clientId, tokenStore);
+        context.Response.StatusCode = StatusCodes.Status204NoContent;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+    }
+
+    private async Task RevokeOrphanedTokenAsync(string clientId, string token)
+    {
+        var tokenHash = RegistrationAccessTokenHash.Compute(token);
+        if (tokenHash is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _tokenStore.RevokeAsync(clientId, tokenHash, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning("Could not revoke a registration access token for a missing client. {ExceptionType}",
+                exception.GetType().Name);
+        }
+    }
+
+    private async Task CleanUpDeletedClientAsync(
+        HttpContext context, string clientId, IDynamicClientManagementTokenRevocationStore tokenStore)
+    {
+        // Deletion has committed, so a disconnected caller cannot cancel cleanup.
+        try
+        {
+            await tokenStore.RevokeAllAsync(clientId, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning("Could not revoke registration access tokens for deleted client {ClientId}. {ExceptionType}",
+                clientId, exception.GetType().Name);
+        }
+
+        try
+        {
+            var grants = context.RequestServices.GetService<IPersistedGrantStore>();
+            if (grants is not null)
+            {
+                await grants.RemoveAllAsync(new PersistedGrantFilter { ClientId = clientId });
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning("Could not remove persisted grants for deleted client {ClientId}. {ExceptionType}",
+                clientId, exception.GetType().Name);
+        }
     }
     
     /// <summary>

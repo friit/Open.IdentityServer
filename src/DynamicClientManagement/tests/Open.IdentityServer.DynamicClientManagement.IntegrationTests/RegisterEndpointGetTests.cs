@@ -23,7 +23,48 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
     public RegisterEndpointGetTests(WebApplicationFactory<Program> factory)
     {
         _factory = factory;
-        _client = factory.CreateClient();
+        _client = CreateHttpsClient(factory);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_over_http_rejects_a_valid_registration_token(bool sendForwardedProto)
+    {
+        const string clientId = "insecure-get-client";
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tokenBytes = RandomNumberGenerator.GetBytes(32);
+        var token = WebEncoders.Base64UrlEncode(tokenBytes);
+        using var factory = _factory.WithWebHostBuilder(_ => { });
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>()
+            .RegisterClientAsync(new Client { ClientId = clientId }, cancellationToken);
+        await scope.ServiceProvider.GetRequiredService<IDynamicClientManagementTokenStore>()
+            .StoreAsync(new DynamicClientManagementToken
+            {
+                ClientId = clientId, TokenHash = Convert.ToBase64String(SHA256.HashData(tokenBytes))
+            }, cancellationToken);
+        var path = $"/connect/register/{clientId}";
+        using var https = CreateHttpsClient(factory);
+        https.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var accepted = await https.GetAsync(path, cancellationToken);
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var http = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (sendForwardedProto)
+        {
+            request.Headers.Add("X-Forwarded-Proto", "https");
+        }
+
+        using var rejected = await http.SendAsync(request, cancellationToken);
+
+        rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        rejected.Headers.CacheControl!.NoStore.Should().BeTrue();
+        using var error = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync(cancellationToken));
+        error.RootElement.GetProperty("error").GetString().Should().Be("invalid_request");
+        error.RootElement.TryGetProperty("registration_access_token", out _).Should().BeFalse();
     }
 
     [Fact]
@@ -54,7 +95,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         client.Properties["__dcm_property:dcm_token_hash"] = tokenHash;
         await scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>()
             .RegisterClientAsync(client, cancellationToken);
-        using var httpClient = factory.CreateClient();
+        using var httpClient = CreateHttpsClient(factory);
         httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", WebEncoders.Base64UrlEncode(tokenBytes));
 
@@ -99,7 +140,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         var tokenStore = scope.ServiceProvider.GetRequiredService<IDynamicClientManagementTokenStore>();
         await tokenStore.StoreAsync(new DynamicClientManagementToken { ClientId = clientId, TokenHash = tokenHash },
             cancellationToken);
-        using var httpClient = factory.CreateClient();
+        using var httpClient = CreateHttpsClient(factory);
         httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", WebEncoders.Base64UrlEncode(tokenBytes));
 
@@ -111,4 +152,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         token.Should().NotBeNull();
         token!.RevokedAt.Should().NotBeNull();
     }
+
+    private static HttpClient CreateHttpsClient(WebApplicationFactory<Program> factory) =>
+        factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 }

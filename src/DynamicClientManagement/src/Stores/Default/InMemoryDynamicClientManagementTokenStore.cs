@@ -6,7 +6,7 @@ using Open.IdentityServer.DynamicClientManagement.Models;
 namespace Open.IdentityServer.DynamicClientManagement.Stores.Default;
 
 /// <summary>Stores registration access tokens in memory for the lifetime of the process.</summary>
-public sealed class InMemoryDynamicClientManagementTokenStore : IDynamicClientManagementTokenStore
+public sealed class InMemoryDynamicClientManagementTokenStore : IDynamicClientManagementTokenRevocationStore
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<string, DynamicClientManagementToken> _tokens = new(StringComparer.Ordinal);
@@ -99,6 +99,24 @@ public sealed class InMemoryDynamicClientManagementTokenStore : IDynamicClientMa
             _tokens[hash] = Revoke(token, DateTimeOffset.UtcNow);
             return Task.FromResult(true);
         }
+    }
+
+    /// <inheritdoc />
+    public Task RevokeAllAsync(string clientId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        lock (_lock)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var now = DateTimeOffset.UtcNow;
+            var tokens = _tokens.Where(entry => entry.Value.ClientId == clientId && entry.Value.RevokedAt is null).ToArray();
+            foreach (var (hash, token) in tokens)
+            {
+                _tokens[hash] = Revoke(token, now);
+            }
+        }
+
+        return Task.CompletedTask;
     }
 
     private DynamicClientManagementToken? Find(string clientId, string hash) =>

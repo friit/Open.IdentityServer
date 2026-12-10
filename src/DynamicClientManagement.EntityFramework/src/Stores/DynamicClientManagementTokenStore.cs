@@ -15,7 +15,7 @@ namespace Open.IdentityServer.DynamicClientManagement.EntityFramework.Stores;
 /// Concurrent changes that leave a token eligible cause a <see cref="DbUpdateConcurrencyException"/>
 /// so the caller can decide whether to retry.
 /// </remarks>
-public sealed class DynamicClientManagementTokenStore : IDynamicClientManagementTokenStore
+public sealed class DynamicClientManagementTokenStore : IDynamicClientManagementTokenRevocationStore
 {
     private readonly DynamicClientManagementTokenDbContext _context;
 
@@ -132,6 +132,33 @@ public sealed class DynamicClientManagementTokenStore : IDynamicClientManagement
         finally
         {
             _context.Entry(entity).State = EntityState.Detached;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task RevokeAllAsync(string clientId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        var revokedAt = DateTimeOffset.UtcNow.UtcTicks;
+        var candidates = _context.Tokens.AsNoTracking()
+            .Where(token => token.ClientId == clientId && token.RevokedAtUtcTicks == null);
+
+        // A concurrent replacement may have committed after a batch was selected.
+        while (true)
+        {
+            var rows = await candidates.Select(token => new { token.Id, token.ClientId }).ToListAsync(cancellationToken);
+            var ids = rows.Where(token => string.Equals(token.ClientId, clientId, StringComparison.Ordinal))
+                .Select(token => token.Id).ToArray();
+            if (ids.Length == 0)
+            {
+                return;
+            }
+
+            foreach (var batch in ids.Chunk(128))
+            {
+                await _context.Tokens.Where(token => batch.Contains(token.Id) && token.RevokedAtUtcTicks == null)
+                    .ExecuteUpdateAsync(update => update.SetProperty(token => token.RevokedAtUtcTicks, revokedAt), cancellationToken);
+            }
         }
     }
 

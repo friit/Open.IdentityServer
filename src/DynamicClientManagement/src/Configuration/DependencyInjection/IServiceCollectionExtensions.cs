@@ -40,9 +40,9 @@ public static class IServiceCollectionExtensions
         serviceCollection.AddHttpContextAccessor();
 
         serviceCollection.TryAddSingleton<ICollection<Client>>(_ => []);
-        serviceCollection.TryAddSingleton<IClientStore>(serviceProvider =>
-            new InMemoryDynamicClientStore(serviceProvider.GetRequiredService<ICollection<Client>>()));
         serviceCollection.TryAddSingleton<IDynamicClientManagementStore, InMemoryDynamicClientManagementStore>();
+        serviceCollection.TryAddScoped<IClientStore>(serviceProvider =>
+            serviceProvider.GetRequiredService<IDynamicClientManagementStore>());
         serviceCollection.TryAddSingleton<IDynamicClientManagementTokenStore, InMemoryDynamicClientManagementTokenStore>();
         serviceCollection.TryAddSingleton<IMapClientMetadataDocumentToClient, DefaultClientMetadataMapper>();
         serviceCollection.TryAddScoped<IDynamicClientManagementRequestParser, DefaultDynamicClientManagementRequestParser>();
