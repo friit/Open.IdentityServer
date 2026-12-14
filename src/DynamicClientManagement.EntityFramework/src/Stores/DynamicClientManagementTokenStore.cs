@@ -15,7 +15,7 @@ namespace Open.IdentityServer.DynamicClientManagement.EntityFramework.Stores;
 /// Concurrent changes that leave a token eligible cause a <see cref="DbUpdateConcurrencyException"/>
 /// so the caller can decide whether to retry.
 /// </remarks>
-public sealed class DynamicClientManagementTokenStore : IDynamicClientManagementTokenRevocationStore
+public sealed class DynamicClientManagementTokenStore : IDynamicClientManagementTokenStore
 {
     private readonly DynamicClientManagementTokenDbContext _context;
 

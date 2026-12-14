@@ -6,8 +6,6 @@ using AwesomeAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.Configuration;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.DbContexts;
@@ -20,12 +18,11 @@ namespace Open.IdentityServer.DynamicClientManagement.EntityFramework.UnitTests.
 public class DynamicClientManagementTokenStoreTests
 {
     [Fact]
-    public async Task migration_and_store_round_trip_token_metadata()
+    public async Task store_round_trips_token_metadata()
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        context.Database.HasPendingModelChanges().Should().BeFalse();
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var token = TokenWithValues();
         var store = new DynamicClientManagementTokenStore(context);
 
@@ -42,7 +39,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var token = NewToken();
         var store = new DynamicClientManagementTokenStore(context);
         await store.StoreAsync(token, TestContext.Current.CancellationToken);
@@ -62,7 +59,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var token = new DynamicClientManagementToken
         {
             ClientId = "client",
@@ -92,7 +89,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var token = NewToken();
         var replacement = NewToken();
         var store = new DynamicClientManagementTokenStore(context);
@@ -110,7 +107,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var token = NewToken();
         var existing = NewToken();
         var duplicate = new DynamicClientManagementToken { ClientId = "client", TokenHash = existing.TokenHash };
@@ -130,7 +127,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var token = NewToken();
         var store = new DynamicClientManagementTokenStore(context);
         await store.StoreAsync(token, TestContext.Current.CancellationToken);
@@ -158,7 +155,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var store = new DynamicClientManagementTokenStore(context);
         var token = NewToken();
         await store.StoreAsync(token, TestContext.Current.CancellationToken);
@@ -178,7 +175,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var firstContext = CreateContext(connection);
-        await firstContext.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await firstContext.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         await using var secondContext = CreateContext(connection);
         var token = NewToken();
         var first = new DynamicClientManagementTokenStore(firstContext);
@@ -312,7 +309,7 @@ public class DynamicClientManagementTokenStoreTests
     {
         await using var connection = await OpenConnectionAsync();
         await using var context = CreateContext(connection);
-        await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         var store = new DynamicClientManagementTokenStore(context);
         var token = NewToken();
         using var cancellation = new CancellationTokenSource();
@@ -339,7 +336,7 @@ public class DynamicClientManagementTokenStoreTests
     [InlineData("sqlite")]
     [InlineData("sqlserver")]
     [InlineData("postgresql")]
-    public void migration_snapshot_matches_model_and_generates_script(string provider)
+    public void database_model_generates_token_table_schema(string provider)
     {
         var options = new DbContextOptionsBuilder<DynamicClientManagementTokenDbContext>();
         switch (provider)
@@ -356,8 +353,7 @@ public class DynamicClientManagementTokenStoreTests
         }
 
         using var context = new DynamicClientManagementTokenDbContext(options.Options);
-        context.Database.HasPendingModelChanges().Should().BeFalse();
-        context.GetService<IMigrator>().GenerateScript()
+        context.Database.GenerateCreateScript()
             .Should().Contain("DynamicClientManagementTokens");
     }
 

@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
@@ -31,12 +31,16 @@ public class DynamicClientManagementServiceTests
 {
     private const string SharedSecretType = "SharedSecret";
     private const string JsonWebKeySecretType = "JWK";
+    private const string DeleteClientId = "client-id";
+    private const string RegistrationAccessToken = "AQIDBA";
 
     private readonly DynamicClientManagementOptions _options;
     private readonly DynamicClientManagementService _subject;
     private readonly IDynamicClientManagementStore _store;
     private readonly IDynamicClientManagementTokenStore _tokenStore;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly Mock<IPersistedGrantStore> _grants = new();
+    private readonly Mock<ILogger<DynamicClientManagementService>> _logger = new();
 
     public DynamicClientManagementServiceTests()
     {
@@ -60,7 +64,9 @@ public class DynamicClientManagementServiceTests
             new DefaultClientMetadataMapper(),
             _httpContextAccessor,
             Options.Create(_options),
-            NullLogger<DynamicClientManagementService>.Instance);
+            _logger.Object,
+            new DefaultRegistrationAccessTokenFactory(Options.Create(_options)),
+            _grants.Object);
     }
 
     [Fact]
@@ -191,6 +197,24 @@ public class DynamicClientManagementServiceTests
     }
 
     [Fact]
+    public async Task register_with_finite_token_lifetime_should_store_expiry_even_when_rotation_is_disabled()
+    {
+        var lifetime = TimeSpan.FromDays(30);
+        _options.RegistrationAccessTokenRotation.Lifetime = lifetime;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var request = CreateRegisterRequest();
+        request.TokenEndpointAuthMethod = "client_secret_basic";
+
+        var result = await _subject.RegisterAsync(request, cancellationToken);
+
+        Mock.Get(_tokenStore).Verify(store => store.StoreAsync(
+            It.Is<DynamicClientManagementToken>(token =>
+                token.ClientId == result.Client.ClientId &&
+                token.ExpiresAt == token.CreatedAt.Add(lifetime)),
+            cancellationToken), Times.Once);
+    }
+
+    [Fact]
     public async Task register_should_create_expected_client()
     {
         // Arrange
@@ -230,7 +254,8 @@ public class DynamicClientManagementServiceTests
         
         Mock.Get(_tokenStore).Verify(store => store.StoreAsync(
             It.Is<DynamicClientManagementToken>(token => token.ClientId == result.Client.ClientId &&
-                token.TokenHash == expectedTokenHash && token.CreatedAt == result.ClientIdIssuedAt),
+                token.TokenHash == expectedTokenHash && token.CreatedAt == result.ClientIdIssuedAt &&
+                token.ExpiresAt == null),
             TestContext.Current.CancellationToken), Times.Once);
         result.Client.Properties.Values.Should().NotContain(expectedTokenHash);
         result.Client.Properties.Values.Should().NotContain(registrationAccessToken);
@@ -328,6 +353,82 @@ public class DynamicClientManagementServiceTests
         storedToken.Should().NotBeNull();
         Mock.Get(_tokenStore).Verify(
             store => store.RevokeAsync(storedToken!.ClientId, storedToken.TokenHash, CancellationToken.None), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task delete_attempts_both_cleanup_operations_and_reports_success_after_removing_the_client(
+        bool tokenRevocationFails, bool grantCleanupFails)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Mock.Get(_store).Setup(store => store.DeleteClientAsync(DeleteClientId, cancellationToken)).ReturnsAsync(true);
+        Mock.Get(_tokenStore).Setup(store => store.RevokeAllAsync(DeleteClientId, CancellationToken.None))
+            .Returns(() => tokenRevocationFails
+                ? Task.FromException(new InvalidOperationException("Token store unavailable."))
+                : Task.CompletedTask);
+        _grants.Setup(store => store.RemoveAllAsync(It.Is<PersistedGrantFilter>(filter => filter.ClientId == DeleteClientId)))
+            .Returns(() => grantCleanupFails
+                ? Task.FromException(new InvalidOperationException("Grant store unavailable."))
+                : Task.CompletedTask);
+
+        var deleted = await _subject.DeleteAsync(DeleteClientId, RegistrationAccessToken, cancellationToken);
+
+        deleted.Should().BeTrue();
+        Mock.Get(_store).Verify(store => store.DeleteClientAsync(DeleteClientId, cancellationToken), Times.Once);
+        Mock.Get(_tokenStore).Verify(store => store.RevokeAllAsync(DeleteClientId, CancellationToken.None), Times.Once);
+        _grants.Verify(store => store.RemoveAllAsync(It.Is<PersistedGrantFilter>(filter => filter.ClientId == DeleteClientId)),
+            Times.Once);
+        VerifyCleanupWarning("Could not revoke registration access tokens for deleted client", tokenRevocationFails);
+        VerifyCleanupWarning("Could not remove persisted grants for deleted client", grantCleanupFails);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task delete_when_client_is_missing_attempts_to_revoke_only_the_presented_token(bool revocationFails)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tokenHash = Convert.ToBase64String(SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
+        Mock.Get(_store).Setup(store => store.DeleteClientAsync(DeleteClientId, cancellationToken)).ReturnsAsync(false);
+        Mock.Get(_tokenStore).Setup(store => store.RevokeAsync(DeleteClientId, tokenHash, CancellationToken.None))
+            .Returns(() => revocationFails
+                ? Task.FromException<bool>(new InvalidOperationException("Token store unavailable."))
+                : Task.FromResult(true));
+
+        var deleted = await _subject.DeleteAsync(DeleteClientId, RegistrationAccessToken, cancellationToken);
+
+        deleted.Should().BeFalse();
+        Mock.Get(_tokenStore).Verify(store => store.RevokeAsync(DeleteClientId, tokenHash, CancellationToken.None), Times.Once);
+        Mock.Get(_tokenStore).VerifyNoOtherCalls();
+        _grants.VerifyNoOtherCalls();
+        VerifyCleanupWarning("Could not revoke a registration access token for a missing client", revocationFails);
+    }
+
+    [Fact]
+    public async Task delete_when_client_store_fails_does_not_start_cleanup()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var error = new InvalidOperationException("Client store unavailable.");
+        Mock.Get(_store).Setup(store => store.DeleteClientAsync(DeleteClientId, cancellationToken)).ThrowsAsync(error);
+
+        var delete = () => _subject.DeleteAsync(DeleteClientId, RegistrationAccessToken, cancellationToken);
+
+        (await delete.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(error);
+        Mock.Get(_tokenStore).VerifyNoOtherCalls();
+        _grants.VerifyNoOtherCalls();
+    }
+
+    private void VerifyCleanupWarning(string message, bool expected)
+    {
+        _logger.Verify(logger => logger.Log(
+            LogLevel.Warning,
+            It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains(message)),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), expected ? Times.Once() : Times.Never());
     }
 
     private static string HashSharedSecret(string sharedSecret)

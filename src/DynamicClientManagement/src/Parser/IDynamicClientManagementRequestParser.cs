@@ -11,11 +11,7 @@ public interface IDynamicClientManagementRequestParser
     Task<GetRequestParseResult> ParseGetRequestAsync(HttpContext context, string client_id, CancellationToken cancellationToken);
 
     /// <summary>Reads the registration access token for a client deletion request.</summary>
-    async Task<string?> ParseDeleteRequestAsync(HttpContext context, string clientId, CancellationToken cancellationToken)
-    {
-        var request = await ParseGetRequestAsync(context, clientId, cancellationToken);
-        return request.Token;
-    }
+    Task<string?> ParseDeleteRequestAsync(HttpContext context, string clientId, CancellationToken cancellationToken);
 
     Task<RegistrationRequestParseResult> ParseRegisterRequestAsync(Stream body, string? contentType, CancellationToken cancellationToken);
 }

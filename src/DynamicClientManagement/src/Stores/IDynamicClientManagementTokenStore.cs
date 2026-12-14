@@ -28,4 +28,7 @@ public interface IDynamicClientManagementTokenStore
     /// <summary>Revokes a token; returns false if it was not found or was already revoked.</summary>
     Task<bool> RevokeAsync(
         string clientId, string tokenHash, CancellationToken cancellationToken = default);
+
+    /// <summary>Revokes every registration token for the exact client identifier. Safe to retry.</summary>
+    Task RevokeAllAsync(string clientId, CancellationToken cancellationToken = default);
 }

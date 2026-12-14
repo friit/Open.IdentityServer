@@ -14,6 +14,9 @@ public class DynamicClientManagementOptions
     /// <summary>Enables clients to delete their own registrations using their registration access tokens.</summary>
     public bool EnableClientDeletion { get; set; }
 
+    /// <summary>Configures the lifecycle of registration access tokens.</summary>
+    public RegistrationAccessTokenRotationOptions RegistrationAccessTokenRotation { get; } = new();
+
 
     /// <summary>
     /// If true, the software statement must contain a valid JWT.

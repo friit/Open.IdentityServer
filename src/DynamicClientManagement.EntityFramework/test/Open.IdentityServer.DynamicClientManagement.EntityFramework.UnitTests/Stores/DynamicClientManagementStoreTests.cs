@@ -162,57 +162,6 @@ public class DynamicClientManagementStoreTests
     }
 
     [Fact]
-    public async Task update_client_should_replace_configuration_and_preserve_database_identity()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
-        await connection.OpenAsync(cancellationToken);
-        await using var context = new ConfigurationDbContext(
-            new DbContextOptionsBuilder<ConfigurationDbContext>().UseSqlite(connection).Options, new ConfigurationStoreOptions());
-        await context.Database.EnsureCreatedAsync(cancellationToken);
-        var subject = CreateSubject(context);
-        const string clientId = "client";
-        await subject.RegisterClientAsync(new ModelClient
-        {
-            ClientId = clientId,
-            ClientName = "Original",
-            ClientSecrets = [new Open.IdentityServer.Models.Secret("old-secret")],
-            RedirectUris = ["https://client.test/keep", "https://client.test/remove"],
-            Properties = new Dictionary<string, string> { ["metadata"] = "old", ["remove"] = "value" }
-        }, cancellationToken);
-        await subject.RegisterClientAsync(new ModelClient { ClientId = "other" }, cancellationToken);
-        var original = await context.Clients.SingleAsync(row => row.ClientId == clientId, cancellationToken);
-        var originalId = original.Id;
-        var created = original.Created;
-        original.NonEditable = true;
-        await context.SaveChangesAsync();
-        context.ChangeTracker.Clear();
-
-        (await subject.UpdateClientAsync(new ModelClient { ClientId = "Client" }, cancellationToken)).Should().BeFalse();
-        (await subject.UpdateClientAsync(new ModelClient
-        {
-            ClientId = clientId,
-            ClientName = "Updated",
-            ClientSecrets = [new Open.IdentityServer.Models.Secret("new-secret")],
-            RedirectUris = ["https://client.test/keep", "https://client.test/add"],
-            Properties = new Dictionary<string, string> { ["metadata"] = "new", ["add"] = "value" }
-        }, cancellationToken)).Should().BeTrue();
-
-        context.ChangeTracker.Clear();
-        var updated = await subject.FindClientByIdAsync(clientId);
-        updated.ClientName.Should().Be("Updated");
-        updated.ClientSecrets.Select(secret => secret.Value).Should().Equal("new-secret");
-        updated.RedirectUris.Should().BeEquivalentTo(new[] { "https://client.test/keep", "https://client.test/add" });
-        updated.Properties.Should().BeEquivalentTo(new Dictionary<string, string> { ["metadata"] = "new", ["add"] = "value" });
-        var row = await context.Clients.AsNoTracking().SingleAsync(candidate => candidate.ClientId == clientId, cancellationToken);
-        row.Id.Should().Be(originalId);
-        row.Created.Should().Be(created);
-        row.Updated.Should().NotBeNull();
-        row.NonEditable.Should().BeTrue();
-        (await context.Clients.CountAsync(cancellationToken)).Should().Be(2);
-    }
-
-    [Fact]
     public async Task delete_client_should_remove_dependent_records_for_only_the_matching_client()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

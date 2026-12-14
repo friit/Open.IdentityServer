@@ -12,6 +12,7 @@ using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
@@ -21,27 +22,17 @@ using Open.IdentityServer.Models;
 
 namespace Open.IdentityServer.DynamicClientManagement.IntegrationTests;
 
-public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Program>>
+public class DynamicClientManagementEndpointPostTests(WebApplicationFactory<Program> factory) : DynamicClientManagementEndpointIntegrationTestBase(factory)
 {
-    private readonly WebApplicationFactory<Program> _factory;
-    private HttpClient _client;
-
-    public RegisterEndpointPostTests(WebApplicationFactory<Program> factory)
-    {
-        _factory = factory;
-        _client = CreateHttpsClient(factory);
-    }
-
-    private static HttpClient CreateHttpsClient(WebApplicationFactory<Program> factory) =>
-        factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+    private readonly HttpClient _client = CreateClient(factory);
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RegisterEndpoint_WhenPOSTOverHttp_ShouldRejectRegistration(bool sendForwardedProto)
+    public async Task DynamicClientManagementEndpoint_WhenPOSTOverHttp_ShouldRejectRegistration(bool sendForwardedProto)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost/connect/register")
         {
             Content = JsonContent.Create(new RegisterRequestDTO
@@ -64,7 +55,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     }
     
     [Fact]
-    public async Task RegisterEndpoint_WhenPOST_ShouldReturn201ClientMetadataAndRegistrationAccessToken()
+    public async Task DynamicClientManagementEndpoint_WhenPOST_ShouldReturn201ClientMetadataAndRegistrationAccessToken()
     {
         var registerRequest = new RegisterRequestDTO
         {
@@ -146,8 +137,44 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         ShouldContainRequestedMetadata(getResponseJson, registerRequest);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(30)]
+    public async Task Post_stores_registration_access_token_with_the_configured_lifetime(int? lifetimeInDays)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        TimeSpan? lifetime = lifetimeInDays is { } days ? TimeSpan.FromDays(days) : null;
+        using var host = Factory.WithWebHostBuilder(builder =>
+        {
+            if (lifetime is { } configuredLifetime)
+            {
+                builder.ConfigureServices(services => services.PostConfigure<DynamicClientManagementOptions>(options =>
+                    options.RegistrationAccessTokenRotation.Lifetime = configuredLifetime));
+            }
+        });
+        using var client = CreateClient(host);
+
+        using var response = await client.PostAsJsonAsync("connect/register", new RegisterRequestDTO
+        {
+            GrantTypes = ["client_credentials"]
+        }, cancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var registration = await response.Content.ReadFromJsonAsync<ClientResponseDTO>(cancellationToken);
+        registration.Should().NotBeNull();
+        var bearerToken = registration!.RegistrationAccessToken;
+        bearerToken.Should().NotBeNullOrWhiteSpace();
+        var tokenHash = Convert.ToBase64String(SHA256.HashData(WebEncoders.Base64UrlDecode(bearerToken!)));
+
+        using var scope = host.Services.CreateScope();
+        var tokens = scope.ServiceProvider.GetRequiredService<IDynamicClientManagementTokenStore>();
+        var storedToken = await tokens.FindAsync(registration.ClientId, tokenHash, cancellationToken);
+        storedToken.Should().NotBeNull();
+        storedToken!.ExpiresAt.Should().Be(lifetime is { } duration ? storedToken.CreatedAt.Add(duration) : null);
+    }
+
     [Fact]
-    public async Task RegisterEndpoint_WhenPOSTWithSignedSoftwareStatement_ShouldReturn201ClientMetadataAndRegistrationAccessToken()
+    public async Task DynamicClientManagementEndpoint_WhenPOSTWithSignedSoftwareStatement_ShouldReturn201ClientMetadataAndRegistrationAccessToken()
     {
         const string issuer = "https://issuer.test";
 
@@ -155,7 +182,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         var validationKey = new RsaSecurityKey(signingRsa.ExportParameters(false));
         var softwareStatement = CreateSignedSoftwareStatement(signingRsa, issuer);
 
-        using var configuredFactory = _factory.WithWebHostBuilder(builder =>
+        using var configuredFactory = Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
                 services.PostConfigure<DynamicClientManagementOptions>(options =>
                 {
@@ -163,7 +190,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
                     options.SoftwareStatementSignatureValidationOptions.IssuerSigningKeys[issuer] =
                         [validationKey];
                 })));
-        using var client = CreateHttpsClient(configuredFactory);
+        using var client = CreateClient(configuredFactory);
 
         var registerRequest = new RegisterRequestDTO
         {
@@ -220,7 +247,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task RegisterEndpoint_WhenPOSTConfiguresAdditionalMetadata_ShouldReturnOnlyAllowedFields()
+    public async Task DynamicClientManagementEndpoint_WhenPOSTConfiguresAdditionalMetadata_ShouldReturnOnlyAllowedFields()
     {
         const string issuer = "https://issuer.test";
         const string bodyField = "deployment_metadata";
@@ -229,13 +256,13 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
         var cancellationToken = TestContext.Current.CancellationToken;
         using var signingKey = RSA.Create(2048);
         var publicKey = new RsaSecurityKey(signingKey.ExportParameters(false));
-        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        using var factory = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.PostConfigure<DynamicClientManagementOptions>(options =>
             {
                 options.AllowedAdditionalMetadataFields.UnionWith([bodyField, statementField, nullField]);
                 options.SoftwareStatementSignatureValidationOptions.IssuerSigningKeys[issuer] = [publicKey];
             })));
-        using var client = CreateHttpsClient(factory);
+        using var client = CreateClient(factory);
         var deploymentMetadata = JsonSerializer.SerializeToElement(new { region = "eu", canary = true });
         var request = new RegisterRequestDTO
         {
@@ -282,7 +309,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task RegisterEndpoint_WhenPOSTWithPublicJwk_ShouldReturnItAndOmitUnsetFields()
+    public async Task DynamicClientManagementEndpoint_WhenPOSTWithPublicJwk_ShouldReturnItAndOmitUnsetFields()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var rsa = RSA.Create(2048);
@@ -321,7 +348,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData("client_secret_basic")]
     [InlineData("client_secret_post")]
     [InlineData("none")]
-    public async Task RegisterEndpoint_WhenPOSTUsesInlineJwksWithoutPrivateKeyJwt_ShouldRejectRegistration(string? authMethod)
+    public async Task DynamicClientManagementEndpoint_WhenPOSTUsesInlineJwksWithoutPrivateKeyJwt_ShouldRejectRegistration(string? authMethod)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var rsa = RSA.Create(2048);
@@ -349,7 +376,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData(null)]
     [InlineData("client_secret_post")]
     [InlineData("private_key_jwt")]
-    public async Task RegisterEndpoint_WhenPOSTUsesJwksUri_ShouldRejectRegistration(string? authMethod)
+    public async Task DynamicClientManagementEndpoint_WhenPOSTUsesJwksUri_ShouldRejectRegistration(string? authMethod)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var request = new RegisterRequestDTO
@@ -372,7 +399,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData("symmetric")]
     [InlineData("malformed")]
     [InlineData("encryption")]
-    public async Task RegisterEndpoint_WhenPOSTWithUnusableJwk_ShouldRejectRegistration(string keyKind)
+    public async Task DynamicClientManagementEndpoint_WhenPOSTWithUnusableJwk_ShouldRejectRegistration(string keyKind)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var rsa = RSA.Create(2048);
@@ -414,7 +441,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData("logo_uri", "file:///logo.png")]
     [InlineData("policy_uri#fr", "ftp://client.test/policy")]
     [InlineData("tos_uri", "   ")]
-    public async Task RegisterEndpoint_WhenDescriptiveUrlIsInvalid_ShouldRejectRegistration(string name, string value)
+    public async Task DynamicClientManagementEndpoint_WhenDescriptiveUrlIsInvalid_ShouldRejectRegistration(string name, string value)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var request = new Dictionary<string, object> { ["grant_types"] = new[] { "client_credentials" }, [name] = value };
@@ -431,7 +458,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData("invalid_redirect_uri", "must be an absolute URI.")]
     [InlineData("http://client.test/callback", "must use HTTPS.")]
     [InlineData("https://client.test/callback#fragment", "must not contain a fragment.")]
-    public async Task RegisterEndpoint_WhenInvalidRedirectUri_ShouldReturn400(string redirectUri, string reason)
+    public async Task DynamicClientManagementEndpoint_WhenInvalidRedirectUri_ShouldReturn400(string redirectUri, string reason)
     {
         var registerRequest = new RegisterRequestDTO()
         {
@@ -461,7 +488,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData(null, "authorization_code", "code")]
     [InlineData("client_credentials", "client_credentials", null)]
     [InlineData("hybrid", "hybrid", "code id_token")]
-    public async Task RegisterEndpoint_ValidGrantTypesAreRegistered(string? grantType, string expectedGrantType, string? responseType)
+    public async Task DynamicClientManagementEndpoint_ValidGrantTypesAreRegistered(string? grantType, string expectedGrantType, string? responseType)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var request = new RegisterRequestDTO
@@ -491,7 +518,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData("[\"authorization_code\",\"implicit\"]", "client_secret_basic")]
     [InlineData("[\"implicit\"]", "client_secret_basic")]
     [InlineData("[\"client_credentials\"]", "none")]
-    public async Task RegisterEndpoint_InvalidGrantTypesReturn400(string grantTypesJson, string authMethod)
+    public async Task DynamicClientManagementEndpoint_InvalidGrantTypesReturn400(string grantTypesJson, string authMethod)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var response = await _client.PostAsJsonAsync("connect/register", new RegisterRequestDTO
@@ -507,7 +534,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task RegisterEndpoint_WhenRedirectUriIsRequiredButMissing_ShouldReturn400()
+    public async Task DynamicClientManagementEndpoint_WhenRedirectUriIsRequiredButMissing_ShouldReturn400()
     {
         var registerRequest = new RegisterRequestDTO
         {
@@ -535,7 +562,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [Theory]
     [InlineData("\"not-a-jwt\"")]
     [InlineData("42")]
-    public async Task RegisterEndpoint_WhenSoftwareStatementIsMalformed_ShouldReturnInvalidSoftwareStatement(
+    public async Task DynamicClientManagementEndpoint_WhenSoftwareStatementIsMalformed_ShouldReturnInvalidSoftwareStatement(
         string softwareStatementJson)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -552,7 +579,7 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task RegisterEndpoint_WhenSoftwareStatementIssuerIsUnapproved_ShouldReturnUnapprovedSoftwareStatement()
+    public async Task DynamicClientManagementEndpoint_WhenSoftwareStatementIssuerIsUnapproved_ShouldReturnUnapprovedSoftwareStatement()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var signingKey = RSA.Create(2048);
@@ -571,19 +598,19 @@ public class RegisterEndpointPostTests : IClassFixture<WebApplicationFactory<Pro
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RegisterEndpoint_WhenPOSTSetsServerControlledMetadata_ShouldRejectIt(bool useSoftwareStatement)
+    public async Task DynamicClientManagementEndpoint_WhenPOSTSetsServerControlledMetadata_ShouldRejectIt(bool useSoftwareStatement)
     {
         const string issuer = "https://issuer.test";
         var cancellationToken = TestContext.Current.CancellationToken;
         using var signingKey = RSA.Create(2048);
         var publicKey = new RsaSecurityKey(signingKey.ExportParameters(false));
-        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        using var factory = Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.PostConfigure<DynamicClientManagementOptions>(options =>
             {
                 options.AllowedAdditionalMetadataFields.Add("client_claims_prefix");
                 options.SoftwareStatementSignatureValidationOptions.IssuerSigningKeys[issuer] = [publicKey];
             })));
-        using var client = CreateHttpsClient(factory);
+        using var client = CreateClient(factory);
         var request = new RegisterRequestDTO
         {
             RedirectUris = ["https://client.test/callback"],

@@ -40,36 +40,8 @@ public class InMemoryDynamicClientManagementStore : IDynamicClientManagementStor
     }
 
     /// <inheritdoc />
-    public Task<bool> UpdateClientAsync(Client client, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentException.ThrowIfNullOrWhiteSpace(client.ClientId);
-        lock (_clients)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var existing = _clients.SingleOrDefault(candidate => candidate.ClientId == client.ClientId);
-            if (existing is null)
-            {
-                return Task.FromResult(false);
-            }
-
-            if (!ReferenceEquals(existing, client))
-            {
-                _clients.Remove(existing);
-                try
-                {
-                    _clients.Add(client);
-                }
-                catch
-                {
-                    _clients.Add(existing);
-                    throw;
-                }
-            }
-
-            return Task.FromResult(true);
-        }
-    }
+    public Task<bool> UpdateClientAsync(Client client, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException();
 
     /// <inheritdoc />
     public Task<bool> DeleteClientAsync(string clientId, CancellationToken cancellationToken = default)

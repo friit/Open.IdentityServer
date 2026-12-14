@@ -11,21 +11,22 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser;
 using Open.IdentityServer.DynamicClientManagement.Services;
+using Open.IdentityServer.DynamicClientManagement.Services.Default;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.DynamicClientManagement.Validation;
-using Open.IdentityServer.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.Endpoints;
 
 /// <summary>
 /// Processes dynamic client registration requests.
 /// </summary>
-public class RegisterEndpoint
+public class DynamicClientManagementEndpoint
 {
     private readonly IDynamicClientManagementStore _clientStore;
     private readonly IDynamicClientManagementRequestParser _registrationRequestParser;
@@ -33,11 +34,13 @@ public class RegisterEndpoint
     private readonly IDynamicClientManagementService _service;
     private readonly IDynamicClientManagementResponseGenerator _responseGenerator;
     private readonly IDynamicClientManagementTokenStore _tokenStore;
+    private readonly IOptions<DynamicClientManagementOptions> _options;
+    private readonly IRegistrationAccessTokenFactory _tokenFactory;
 
-    private readonly ILogger<RegisterEndpoint> _logger;
+    private readonly ILogger<DynamicClientManagementEndpoint> _logger;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="RegisterEndpoint"/> class.
+    /// Initializes a new instance of the <see cref="DynamicClientManagementEndpoint"/> class.
     /// </summary>
     /// <param name="registrationRequestParser">Parses incoming registration requests.</param>
     /// <param name="validator">Validates parsed registration requests.</param>
@@ -45,23 +48,39 @@ public class RegisterEndpoint
     /// <param name="responseGenerator">Creates the registration response payload.</param>
     /// <param name="clientStore">Looks up stored clients.</param>
     /// <param name="tokenStore">Stores registration access tokens.</param>
-
     /// <param name="logger">The logger used to write diagnostic messages.</param>
-    public RegisterEndpoint(
+    public DynamicClientManagementEndpoint(
         IDynamicClientManagementRequestParser registrationRequestParser,
         IDynamicClientManagementValidator validator,
         IDynamicClientManagementService service,
         IDynamicClientManagementResponseGenerator responseGenerator,
         IDynamicClientManagementStore clientStore,
         IDynamicClientManagementTokenStore tokenStore,
+        ILogger<DynamicClientManagementEndpoint> logger)
+        : this(registrationRequestParser, validator, service, responseGenerator, clientStore, tokenStore, logger,
+            Options.Create(new DynamicClientManagementOptions()), null)
+    {
+    }
 
-        ILogger<RegisterEndpoint> logger)
+    /// <summary>Initializes the endpoint with the host's registration access token policy.</summary>
+    public DynamicClientManagementEndpoint(
+        IDynamicClientManagementRequestParser registrationRequestParser,
+        IDynamicClientManagementValidator validator,
+        IDynamicClientManagementService service,
+        IDynamicClientManagementResponseGenerator responseGenerator,
+        IDynamicClientManagementStore clientStore,
+        IDynamicClientManagementTokenStore tokenStore,
+        ILogger<DynamicClientManagementEndpoint> logger,
+        IOptions<DynamicClientManagementOptions> options,
+        IRegistrationAccessTokenFactory? tokenFactory)
     {
         _registrationRequestParser = registrationRequestParser;
         _service = service;
         _clientStore = clientStore;
         _responseGenerator = responseGenerator;
         _tokenStore = tokenStore;
+        _options = options;
+        _tokenFactory = tokenFactory ?? new DefaultRegistrationAccessTokenFactory(options);
 
         _validator = validator;
         _logger = logger;
@@ -134,16 +153,48 @@ public class RegisterEndpoint
 
         var response = await _responseGenerator.GenerateGetResponseAsync(foundClient, context.RequestAborted);
         var httpRequest = context.Request;
-        await WriteOkResultAsync(context, response with
+        response = response with
         {
             ClientSecret = null,
             AdditionalMetadata = response.AdditionalMetadata
                 ?.Where(property => !property.Key.Equals("client_secret", StringComparison.OrdinalIgnoreCase))
                 .ToDictionary(property => property.Key, property => property.Value, StringComparer.Ordinal),
-            RegistrationAccessToken = request.Token,
             RegistrationClientUri = UriHelper.BuildAbsolute(
                 httpRequest.Scheme, httpRequest.Host, httpRequest.PathBase, httpRequest.Path)
-        });
+        };
+
+        var responseToken = request.Token;
+        if (_options.Value.RegistrationAccessTokenRotation is { EnableRotation: true, RotateAfter: { } rotateAfter })
+        {
+            var tokenHash = RegistrationAccessTokenHash.Compute(request.Token);
+            if (tokenHash is null)
+            {
+                await WriteInvalidTokenResultAsync(context);
+                return;
+            }
+
+            var current = await _tokenStore.FindAsync(clientId, tokenHash, context.RequestAborted);
+            var now = DateTimeOffset.UtcNow;
+            if (current is null || current.RevokedAt.HasValue || current.ExpiresAt <= now)
+            {
+                await WriteInvalidTokenResultAsync(context);
+                return;
+            }
+
+            if (now - current.CreatedAt >= rotateAfter)
+            {
+                var (replacement, record) = _tokenFactory.Create(clientId);
+                if (!await _tokenStore.ReplaceAsync(clientId, tokenHash, record, context.RequestAborted))
+                {
+                    await WriteInvalidTokenResultAsync(context);
+                    return;
+                }
+
+                responseToken = replacement;
+            }
+        }
+
+        await WriteOkResultAsync(context, response with { RegistrationAccessToken = responseToken });
     }
 
     private Task WriteInvalidTokenResultAsync(HttpContext context)
@@ -159,13 +210,6 @@ public class RegisterEndpoint
         {
             context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
             context.Response.Headers.Allow = HttpMethods.Delete;
-            return;
-        }
-
-        if (_tokenStore is not IDynamicClientManagementTokenRevocationStore tokenStore)
-        {
-            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
-            context.Response.Headers.Allow = HttpMethods.Get;
             return;
         }
 
@@ -201,9 +245,8 @@ public class RegisterEndpoint
                 return;
             }
 
-            if (!await _clientStore.DeleteClientAsync(clientId, cancellationToken))
+            if (!await _service.DeleteAsync(clientId, token, cancellationToken))
             {
-                await RevokeOrphanedTokenAsync(clientId, token);
                 await WriteInvalidTokenResultAsync(context);
                 return;
             }
@@ -216,61 +259,11 @@ public class RegisterEndpoint
             return;
         }
 
-        await CleanUpDeletedClientAsync(context, clientId, tokenStore);
         context.Response.StatusCode = StatusCodes.Status204NoContent;
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
     }
 
-    private async Task RevokeOrphanedTokenAsync(string clientId, string token)
-    {
-        var tokenHash = RegistrationAccessTokenHash.Compute(token);
-        if (tokenHash is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await _tokenStore.RevokeAsync(clientId, tokenHash, CancellationToken.None);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning("Could not revoke a registration access token for a missing client. {ExceptionType}",
-                exception.GetType().Name);
-        }
-    }
-
-    private async Task CleanUpDeletedClientAsync(
-        HttpContext context, string clientId, IDynamicClientManagementTokenRevocationStore tokenStore)
-    {
-        // Deletion has committed, so a disconnected caller cannot cancel cleanup.
-        try
-        {
-            await tokenStore.RevokeAllAsync(clientId, CancellationToken.None);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning("Could not revoke registration access tokens for deleted client {ClientId}. {ExceptionType}",
-                clientId, exception.GetType().Name);
-        }
-
-        try
-        {
-            var grants = context.RequestServices.GetService<IPersistedGrantStore>();
-            if (grants is not null)
-            {
-                await grants.RemoveAllAsync(new PersistedGrantFilter { ClientId = clientId });
-            }
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning("Could not remove persisted grants for deleted client {ClientId}. {ExceptionType}",
-                clientId, exception.GetType().Name);
-        }
-
-    }
-    
     /// <summary>
     /// Processes a dynamic client registration request.
     /// </summary>

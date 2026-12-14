@@ -6,7 +6,7 @@ using Open.IdentityServer.DynamicClientManagement.Models;
 namespace Open.IdentityServer.DynamicClientManagement.Stores.Default;
 
 /// <summary>Stores registration access tokens in memory for the lifetime of the process.</summary>
-public sealed class InMemoryDynamicClientManagementTokenStore : IDynamicClientManagementTokenRevocationStore
+public sealed class InMemoryDynamicClientManagementTokenStore : IDynamicClientManagementTokenStore
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<string, DynamicClientManagementToken> _tokens = new(StringComparer.Ordinal);

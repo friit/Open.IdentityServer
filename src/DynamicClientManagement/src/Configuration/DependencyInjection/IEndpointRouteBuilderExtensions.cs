@@ -25,7 +25,7 @@ public static class IEndpointRouteBuilderExtensions
 
         builder.MapGet(
                 managementPath,
-                (RegisterEndpoint endpoint, HttpContext context, string clientId) =>
+                (DynamicClientManagementEndpoint endpoint, HttpContext context, string clientId) =>
                     endpoint.ProcessGetAsync(context, clientId))
             .WithName("DynamicClientManagementGet")
             .WithDisplayName("Dynamic Client Management Get");
@@ -34,7 +34,7 @@ public static class IEndpointRouteBuilderExtensions
         {
             builder.MapDelete(
                     managementPath,
-                    (RegisterEndpoint endpoint, HttpContext context, string clientId) =>
+                    (DynamicClientManagementEndpoint endpoint, HttpContext context, string clientId) =>
                         endpoint.ProcessDeleteAsync(context, clientId))
                 .WithName("DynamicClientManagementDelete")
                 .WithDisplayName("Dynamic Client Management Delete");
@@ -43,7 +43,7 @@ public static class IEndpointRouteBuilderExtensions
         
         builder.MapPost(
             options.Value.RegisterPath, 
-            (RegisterEndpoint endpoint, HttpContext context) => endpoint.ProcessRegistrationAsync(context)
+            (DynamicClientManagementEndpoint endpoint, HttpContext context) => endpoint.ProcessRegistrationAsync(context)
             )
             .WithName("DynamicClientManagement")
             .WithDisplayName("Dynamic Client Management Register");

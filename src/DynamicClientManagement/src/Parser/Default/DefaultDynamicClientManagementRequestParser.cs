@@ -53,6 +53,13 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
        
     }
     
+    /// <inheritdoc />
+    public Task<string?> ParseDeleteRequestAsync(HttpContext context, string clientId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(GetBearerToken(context));
+    }
+
     private static string? GetBearerToken(HttpContext context)
     {
         var authorization = context.Request.Headers.Authorization.ToString();

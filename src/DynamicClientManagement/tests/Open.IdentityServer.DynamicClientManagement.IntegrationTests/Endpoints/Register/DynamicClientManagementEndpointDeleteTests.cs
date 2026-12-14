@@ -2,7 +2,6 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -20,7 +19,7 @@ using Open.IdentityServer.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.IntegrationTests;
 
-public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public class DynamicClientManagementEndpointDeleteTests(WebApplicationFactory<Program> factory) : DynamicClientManagementEndpointIntegrationTestBase(factory)
 {
     private const string RegistrationPath = "/connect/register";
     private const string InvalidTokenChallenge = "Bearer error=\"invalid_token\"";
@@ -28,7 +27,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     [Fact]
     public async Task Delete_is_disabled_by_default()
     {
-        using var client = CreateClient(factory);
+        using var client = CreateClient(Factory, allowAutoRedirect: false);
         var registration = await RegisterAsync(client);
 
         using var response = await SendAsync(client, HttpMethod.Delete, registration.Uri, registration.Token);
@@ -41,7 +40,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     public async Task Delete_requires_https()
     {
         using var host = CreateDeletionHost();
-        using var client = CreateClient(host, "http://localhost");
+        using var client = CreateClient(host, "http://localhost", allowAutoRedirect: false);
 
         using var response = await SendAsync(client, HttpMethod.Delete, RegistrationPath + "/client", null);
 
@@ -51,16 +50,19 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     }
 
     [Fact]
-    public async Task Delete_returns_405_when_the_token_store_does_not_support_client_wide_revocation()
+    public async Task Delete_revokes_tokens_using_a_custom_token_store()
     {
         using var host = CreateDeletionHost(services =>
-            services.AddSingleton<IDynamicClientManagementTokenStore, RegistrationOnlyTokenStore>());
-        using var client = CreateClient(host);
+            services.AddSingleton<IDynamicClientManagementTokenStore, TestTokenStore>());
+        using var client = CreateClient(host, allowAutoRedirect: false);
+        var registration = await RegisterAsync(client);
 
-        using var response = await SendAsync(client, HttpMethod.Delete, RegistrationPath + "/client", null);
+        using var response = await SendAsync(client, HttpMethod.Delete, registration.Uri, registration.Token);
 
-        response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
-        response.Content.Headers.Allow.Should().Contain("GET");
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var tokens = host.Services.GetRequiredService<IDynamicClientManagementTokenStore>();
+        var token = await tokens.FindAsync(registration.Id, Hash(registration.Token), TestContext.Current.CancellationToken);
+        token!.RevokedAt.Should().NotBeNull();
     }
 
     [Theory]
@@ -72,7 +74,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     public async Task Delete_rejects_unusable_bearer_tokens(string scenario)
     {
         using var host = CreateDeletionHost();
-        using var client = CreateClient(host);
+        using var client = CreateClient(host, allowAutoRedirect: false);
         var registration = await RegisterAsync(client);
         var token = NewToken();
         var tokens = host.Services.GetRequiredService<IDynamicClientManagementTokenStore>();
@@ -93,7 +95,8 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         response.Headers.WwwAuthenticate.Single().ToString().Should()
             .Be(scenario == "missing" ? "Bearer" : InvalidTokenChallenge);
-        var clients = host.Services.GetRequiredService<IDynamicClientManagementStore>();
+        using var scope = host.Services.CreateScope();
+        var clients = scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>();
         (await clients.FindClientByIdAsync(registration.Id)).Should().NotBeNull();
     }
 
@@ -101,7 +104,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     public async Task Delete_revokes_an_orphan_token_and_returns_401()
     {
         using var host = CreateDeletionHost();
-        using var client = CreateClient(host);
+        using var client = CreateClient(host, allowAutoRedirect: false);
         const string clientId = "missing-client";
         var token = NewToken();
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -120,7 +123,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     {
         var grants = new TestGrantStore();
         using var host = CreateDeletionHost(services => services.AddSingleton<IPersistedGrantStore>(grants));
-        using var client = CreateClient(host);
+        using var client = CreateClient(host, allowAutoRedirect: false);
         var registration = await RegisterAsync(client);
         var other = await RegisterAsync(client);
         var secondToken = NewToken();
@@ -158,7 +161,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     public async Task Concurrent_deletes_only_return_204_once()
     {
         using var host = CreateDeletionHost();
-        using var client = CreateClient(host);
+        using var client = CreateClient(host, allowAutoRedirect: false);
         var registration = await RegisterAsync(client);
 
         var requests = await Task.WhenAll(
@@ -182,16 +185,17 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
             services.AddSingleton<IPersistedGrantStore>(grants);
             if (failClientDeletion)
             {
-                services.AddSingleton<IDynamicClientManagementStore, FailingDeletionStore>();
+                services.AddScoped<IDynamicClientManagementStore, FailingDeletionStore>();
             }
         });
-        using var client = CreateClient(host);
+        using var client = CreateClient(host, allowAutoRedirect: false);
         var registration = await RegisterAsync(client);
 
         using var response = await SendAsync(client, HttpMethod.Delete, registration.Uri, registration.Token);
 
         response.StatusCode.Should().Be(failClientDeletion ? HttpStatusCode.InternalServerError : HttpStatusCode.NoContent);
-        var clients = host.Services.GetRequiredService<IDynamicClientManagementStore>();
+        using var scope = host.Services.CreateScope();
+        var clients = scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>();
         (await clients.FindClientByIdAsync(registration.Id) is not null).Should().Be(failClientDeletion);
         var tokens = host.Services.GetRequiredService<IDynamicClientManagementTokenStore>();
         var token = await tokens.FindAsync(registration.Id, Hash(registration.Token), TestContext.Current.CancellationToken);
@@ -208,7 +212,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
             services.AddSingleton<IPersistedGrantStore>(grants);
             services.AddSingleton<IDynamicClientManagementTokenStore, FailingTokenRevocationStore>();
         });
-        using var client = CreateClient(host);
+        using var client = CreateClient(host, allowAutoRedirect: false);
         var registration = await RegisterAsync(client);
         await grants.StoreAsync(new PersistedGrant { Key = "refresh", ClientId = registration.Id, Type = "refresh_token" });
 
@@ -221,14 +225,11 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
     }
 
     private WebApplicationFactory<Program> CreateDeletionHost(Action<IServiceCollection>? configure = null) =>
-        factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.PostConfigure<DynamicClientManagementOptions>(options => options.EnableClientDeletion = true);
             configure?.Invoke(services);
         }));
-
-    private static HttpClient CreateClient(WebApplicationFactory<Program> host, string address = "https://localhost") =>
-        host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(address), AllowAutoRedirect = false });
 
     private static async Task<(string Id, string Uri, string Token)> RegisterAsync(HttpClient client)
     {
@@ -241,17 +242,6 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
         var body = responseJson.RootElement;
         return (body.GetProperty("client_id").GetString()!, body.GetProperty("registration_client_uri").GetString()!,
             body.GetProperty("registration_access_token").GetString()!);
-    }
-
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string uri, string? token)
-    {
-        using var request = new HttpRequestMessage(method, uri);
-        if (token is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-
-        return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response) =>
@@ -268,7 +258,7 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
             throw new InvalidOperationException("Deletion failed");
     }
 
-    private class RegistrationOnlyTokenStore : IDynamicClientManagementTokenStore
+    private class TestTokenStore : IDynamicClientManagementTokenStore
     {
         private readonly InMemoryDynamicClientManagementTokenStore _store = new();
 
@@ -283,11 +273,14 @@ public class RegisterEndpointDeleteTests(WebApplicationFactory<Program> factory)
 
         public Task<bool> RevokeAsync(string clientId, string tokenHash, CancellationToken cancellationToken = default) =>
             _store.RevokeAsync(clientId, tokenHash, cancellationToken);
+
+        public virtual Task RevokeAllAsync(string clientId, CancellationToken cancellationToken = default) =>
+            _store.RevokeAllAsync(clientId, cancellationToken);
     }
 
-    private sealed class FailingTokenRevocationStore : RegistrationOnlyTokenStore, IDynamicClientManagementTokenRevocationStore
+    private sealed class FailingTokenRevocationStore : TestTokenStore
     {
-        public Task RevokeAllAsync(string clientId, CancellationToken cancellationToken = default) =>
+        public override Task RevokeAllAsync(string clientId, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("Token revocation failed");
     }
 

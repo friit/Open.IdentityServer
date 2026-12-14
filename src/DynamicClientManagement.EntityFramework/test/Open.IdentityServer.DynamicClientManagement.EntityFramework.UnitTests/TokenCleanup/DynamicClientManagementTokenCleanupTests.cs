@@ -143,7 +143,7 @@ public class DynamicClientManagementTokenCleanupTests : IClassFixture<DynamicCli
             await using (var scope = provider.CreateAsyncScope())
             {
                 var context = scope.ServiceProvider.GetRequiredService<DynamicClientManagementTokenDbContext>();
-                await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+                await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
                 context.Tokens.Add(Token(expires: DateTimeOffset.UtcNow.AddMinutes(-1)));
                 await context.SaveChangesAsync(TestContext.Current.CancellationToken);
             }

@@ -1,31 +1,26 @@
-﻿// Copyright (c) 2026, Rock Solid Knowledge Ltd
+// Copyright (c) 2026, Rock Solid Knowledge Ltd
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AwesomeAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Services;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.Models;
 
 namespace Open.IdentityServer.DynamicClientManagement.IntegrationTests;
 
-public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Program>>
+public class DynamicClientManagementEndpointGetTests(WebApplicationFactory<Program> factory) : DynamicClientManagementEndpointIntegrationTestBase(factory)
 {
-    private readonly HttpClient _client;
-    private readonly WebApplicationFactory<Program> _factory;
-
-    public RegisterEndpointGetTests(WebApplicationFactory<Program> factory)
-    {
-        _factory = factory;
-        _client = CreateHttpsClient(factory);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -35,7 +30,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         var cancellationToken = TestContext.Current.CancellationToken;
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
         var token = WebEncoders.Base64UrlEncode(tokenBytes);
-        using var factory = _factory.WithWebHostBuilder(_ => { });
+        using var factory = Factory.WithWebHostBuilder(_ => { });
         using var scope = factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>()
             .RegisterClientAsync(new Client { ClientId = clientId }, cancellationToken);
@@ -45,7 +40,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
                 ClientId = clientId, TokenHash = Convert.ToBase64String(SHA256.HashData(tokenBytes))
             }, cancellationToken);
         var path = $"/connect/register/{clientId}";
-        using var https = CreateHttpsClient(factory);
+        using var https = CreateClient(factory);
         https.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var accepted = await https.GetAsync(path, cancellationToken);
         accepted.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -70,7 +65,8 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
     [Fact]
     public async Task Get_without_bearer_token_returns_a_bare_challenge()
     {
-        var response = await _client.GetAsync(
+        using var client = CreateClient(Factory);
+        using var response = await client.GetAsync(
             "/connect/register/client-id",
             TestContext.Current.CancellationToken);
 
@@ -86,7 +82,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         const string clientId = "protected-get-client";
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
         var tokenHash = Convert.ToBase64String(SHA256.HashData(tokenBytes));
-        using var factory = _factory.WithWebHostBuilder(_ => { });
+        using var factory = Factory.WithWebHostBuilder(_ => { });
         using var scope = factory.Services.CreateScope();
         var client = new Client { ClientId = clientId, ClientName = "Protected client" };
         var properties = new ClientPropertyAccessor(client);
@@ -95,7 +91,7 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         client.Properties["__dcm_property:dcm_token_hash"] = tokenHash;
         await scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>()
             .RegisterClientAsync(client, cancellationToken);
-        using var httpClient = CreateHttpsClient(factory);
+        using var httpClient = CreateClient(factory);
         httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", WebEncoders.Base64UrlEncode(tokenBytes));
 
@@ -135,12 +131,12 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         const string clientId = "missing-client";
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
         var tokenHash = Convert.ToBase64String(SHA256.HashData(tokenBytes));
-        using var factory = _factory.WithWebHostBuilder(_ => { });
+        using var factory = Factory.WithWebHostBuilder(_ => { });
         using var scope = factory.Services.CreateScope();
         var tokenStore = scope.ServiceProvider.GetRequiredService<IDynamicClientManagementTokenStore>();
         await tokenStore.StoreAsync(new DynamicClientManagementToken { ClientId = clientId, TokenHash = tokenHash },
             cancellationToken);
-        using var httpClient = CreateHttpsClient(factory);
+        using var httpClient = CreateClient(factory);
         httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", WebEncoders.Base64UrlEncode(tokenBytes));
 
@@ -153,6 +149,110 @@ public class RegisterEndpointGetTests : IClassFixture<WebApplicationFactory<Prog
         token!.RevokedAt.Should().NotBeNull();
     }
 
-    private static HttpClient CreateHttpsClient(WebApplicationFactory<Program> factory) =>
-        factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_WhenTokenIsEligible_ShouldOnlyIssueOneReplacement(bool useHardExpiry)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        TimeSpan? lifetime = useHardExpiry ? TimeSpan.FromDays(7) : null;
+        using var host = ConfigureHost(enabled: true, lifetime);
+        using var client = CreateClient(host);
+        var (registration, originalBearer, originalRecord) = await RegisterWithTokenAsync(
+            host.Services, client, age: TimeSpan.FromDays(2), lifetime, cancellationToken);
+
+        var responses = await Task.WhenAll(
+            SendAsync(client, HttpMethod.Get, registration.RegistrationClientUri!, originalBearer),
+            SendAsync(client, HttpMethod.Get, registration.RegistrationClientUri!, originalBearer));
+        using var successful = responses.Should().ContainSingle(response => response.StatusCode == HttpStatusCode.OK).Subject;
+        using var rejected = responses.Should().ContainSingle(response => response.StatusCode == HttpStatusCode.Unauthorized).Subject;
+        rejected.Headers.WwwAuthenticate.Single().Parameter.Should().Be("error=\"invalid_token\"");
+
+        var result = await successful.Content.ReadFromJsonAsync<ClientReadResponseDTO>(cancellationToken);
+        result!.ClientId.Should().Be(registration.ClientId);
+        var replacement = result.RegistrationAccessToken;
+        replacement.Should().NotBeNullOrWhiteSpace().And.NotBe(originalBearer);
+
+        var store = host.Services.GetRequiredService<IDynamicClientManagementTokenStore>();
+        var previous = await store.FindAsync(registration.ClientId, originalRecord.TokenHash, cancellationToken);
+        previous!.RevokedAt.Should().NotBeNull();
+        var hash = Convert.ToBase64String(SHA256.HashData(WebEncoders.Base64UrlDecode(replacement!)));
+        var current = await store.FindAsync(registration.ClientId, hash, cancellationToken);
+        current.Should().NotBeNull();
+        current!.ExpiresAt.Should().Be(lifetime is { } duration ? current.CreatedAt.Add(duration) : null);
+
+        using var next = await SendAsync(client, HttpMethod.Get, registration.RegistrationClientUri!, replacement!);
+        next.StatusCode.Should().Be(HttpStatusCode.OK);
+        var nextResult = await next.Content.ReadFromJsonAsync<ClientReadResponseDTO>(cancellationToken);
+        nextResult!.RegistrationAccessToken.Should().Be(replacement);
+    }
+
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 0)]
+    public async Task Get_WhenTokenIsIneligible_ShouldReturnCurrentToken(bool enabled, int ageInDays)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var host = ConfigureHost(enabled, lifetime: null);
+        using var client = CreateClient(host);
+        var (registration, bearerToken, _) = await RegisterWithTokenAsync(
+            host.Services, client, TimeSpan.FromDays(ageInDays), lifetime: null, cancellationToken);
+
+        using var response = await SendAsync(client, HttpMethod.Get, registration.RegistrationClientUri!, bearerToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var result = await response.Content.ReadFromJsonAsync<ClientReadResponseDTO>(cancellationToken);
+        result!.RegistrationAccessToken.Should().Be(bearerToken);
+    }
+
+    [Fact]
+    public async Task Get_WhenTokenHasExpired_ShouldRejectIt()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var lifetime = TimeSpan.FromDays(3);
+        using var host = ConfigureHost(enabled: true, lifetime);
+        using var client = CreateClient(host);
+        var (registration, bearerToken, _) = await RegisterWithTokenAsync(
+            host.Services, client, age: TimeSpan.FromDays(4), lifetime, cancellationToken);
+
+        using var response = await SendAsync(client, HttpMethod.Get, registration.RegistrationClientUri!, bearerToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.Single().Parameter.Should().Be("error=\"invalid_token\"");
+    }
+
+    private WebApplicationFactory<Program> ConfigureHost(bool enabled, TimeSpan? lifetime) =>
+        Factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.PostConfigure<DynamicClientManagementOptions>(options =>
+            {
+                options.RegistrationAccessTokenRotation.EnableRotation = enabled;
+                options.RegistrationAccessTokenRotation.RotateAfter = TimeSpan.FromDays(1);
+                options.RegistrationAccessTokenRotation.Lifetime = lifetime;
+            })));
+
+    private static async Task<(ClientResponseDTO Registration, string BearerToken, DynamicClientManagementToken Record)>
+        RegisterWithTokenAsync(
+            IServiceProvider services, HttpClient client, TimeSpan age, TimeSpan? lifetime,
+            CancellationToken cancellationToken)
+    {
+        using var registrationResponse = await client.PostAsJsonAsync("connect/register", new RegisterRequestDTO
+        {
+            RedirectUris = ["https://client.example/callback"]
+        }, cancellationToken);
+        registrationResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var registration = (await registrationResponse.Content.ReadFromJsonAsync<ClientResponseDTO>(cancellationToken))!;
+
+        var (bearerToken, token) = services.GetRequiredService<IRegistrationAccessTokenFactory>()
+            .Create(registration.ClientId);
+        var createdAt = token.CreatedAt - age;
+        var record = new DynamicClientManagementToken
+        {
+            ClientId = token.ClientId,
+            TokenHash = token.TokenHash,
+            CreatedAt = createdAt,
+            ExpiresAt = lifetime is { } duration ? createdAt.Add(duration) : null
+        };
+        await services.GetRequiredService<IDynamicClientManagementTokenStore>().StoreAsync(record, cancellationToken);
+        return (registration, bearerToken, record);
+    }
 }

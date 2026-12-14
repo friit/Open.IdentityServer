@@ -21,7 +21,7 @@ public sealed class DynamicClientManagementTokenCleanupDatabaseFixture : IDispos
     {
         _connection.Open();
         using var context = new DynamicClientManagementTokenDbContext(SqliteOptions);
-        context.Database.Migrate();
+        context.Database.EnsureCreated();
     }
 
     public void Dispose() => _connection.Dispose();

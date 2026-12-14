@@ -35,7 +35,22 @@ public static class IServiceCollectionExtensions
         this IServiceCollection serviceCollection,
         Action<DynamicClientManagementOptions> configureOptions)
     {
-        serviceCollection.Configure(configureOptions);
+        serviceCollection.AddOptions<DynamicClientManagementOptions>()
+            .Configure(configureOptions)
+            .Validate(options => options.RegistrationAccessTokenRotation.Lifetime is not { } lifetime ||
+                                 lifetime > TimeSpan.Zero,
+                "Registration access token lifetime must be positive.")
+            .Validate(options => options.RegistrationAccessTokenRotation.RotateAfter is not { } rotateAfter ||
+                                 rotateAfter > TimeSpan.Zero,
+                "Registration access token rotation age must be positive.")
+            .Validate(options => !options.RegistrationAccessTokenRotation.EnableRotation ||
+                                 options.RegistrationAccessTokenRotation.RotateAfter.HasValue,
+                "Registration access token rotation requires a rotation age.")
+            .Validate(options => options.RegistrationAccessTokenRotation is not
+                                     { RotateAfter: { } rotateAfter, Lifetime: { } lifetime } ||
+                                 rotateAfter < lifetime,
+                "Registration access token rotation age must be shorter than its lifetime.")
+            .ValidateOnStart();
         serviceCollection.AddHttpClient();
         serviceCollection.AddMemoryCache();
         serviceCollection.AddHttpContextAccessor();
@@ -47,11 +62,12 @@ public static class IServiceCollectionExtensions
         serviceCollection.TryAddSingleton<IDynamicClientManagementTokenStore, InMemoryDynamicClientManagementTokenStore>();
         serviceCollection.TryAddSingleton<IMapClientMetadataDocumentToClient, DefaultClientMetadataMapper>();
 
+        serviceCollection.TryAddSingleton<IRegistrationAccessTokenFactory, DefaultRegistrationAccessTokenFactory>();
         serviceCollection.TryAddScoped<IDynamicClientManagementRequestParser, DefaultDynamicClientManagementRequestParser>();
         serviceCollection.TryAddScoped<IDynamicClientManagementValidator, DefaultDynamicClientManagementValidator>();
         serviceCollection.TryAddScoped<IDynamicClientManagementService, DynamicClientManagementService>();
         serviceCollection.TryAddScoped<IDynamicClientManagementResponseGenerator, DynamicClientManagementResponseGenerator>();
-        serviceCollection.TryAddScoped<RegisterEndpoint>();
+        serviceCollection.TryAddScoped<DynamicClientManagementEndpoint>();
         serviceCollection.TryAddScoped<ISoftwareStatementValidator, DefaultSoftwareStatementValidator>();
         
         return serviceCollection;

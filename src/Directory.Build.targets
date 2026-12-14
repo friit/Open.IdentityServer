@@ -4,6 +4,7 @@
         <FrameworkVersion>10.0.14</FrameworkVersion>
         <ExtensionsVersion>10.0.14</ExtensionsVersion>
         <EntityFrameworkVersion>10.0.14</EntityFrameworkVersion>
+        <IdentityModelVersion>8.23.0</IdentityModelVersion>
 
         <IdentityServerVersion>4.0.0-*</IdentityServerVersion>
 
@@ -42,8 +43,11 @@
 
         <!--misc -->
         <PackageReference Update="System.Text.Json" Version="10.0.12"/>
-        <PackageReference Update="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0"/>
-        <PackageReference Update="System.IdentityModel.Tokens.Jwt" Version="8.23.0"/>
+        <PackageReference Update="Microsoft.IdentityModel.JsonWebTokens" Version="$(IdentityModelVersion)"/>
+        <PackageReference Update="Microsoft.IdentityModel.Logging" Version="$(IdentityModelVersion)"/>
+        <PackageReference Update="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="$(IdentityModelVersion)"/>
+        <PackageReference Update="Microsoft.IdentityModel.Tokens" Version="$(IdentityModelVersion)"/>
+        <PackageReference Update="System.IdentityModel.Tokens.Jwt" Version="$(IdentityModelVersion)"/>
         <PackageReference Update="System.Security.Principal.Windows" Version="5.0.0"/>
 
         <!--microsoft asp.net core -->

@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
@@ -15,14 +14,17 @@ using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
+using Open.IdentityServer.Stores;
 
 namespace Open.IdentityServer.DynamicClientManagement.Services.Default;
 
 public class DynamicClientManagementService : IDynamicClientManagementService
 {
-    private readonly DynamicClientManagementOptions _options;
+    private readonly IOptions<DynamicClientManagementOptions> _options;
+    private readonly IRegistrationAccessTokenFactory? _tokenFactory;
     private readonly IDynamicClientManagementStore _clientStore;
     private readonly IDynamicClientManagementTokenStore _tokenStore;
+    private readonly IPersistedGrantStore? _persistedGrantStore;
     private readonly IMapClientMetadataDocumentToClient _metadataMapper;
     private readonly ILogger<DynamicClientManagementService> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -34,12 +36,27 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         IHttpContextAccessor httpContextAccessor,
         IOptions<DynamicClientManagementOptions> options,
         ILogger<DynamicClientManagementService> logger)
+        : this(clientStore, tokenStore, metadataMapper, httpContextAccessor, options, logger, null)
+    {
+    }
+
+    public DynamicClientManagementService(
+        IDynamicClientManagementStore clientStore,
+        IDynamicClientManagementTokenStore tokenStore,
+        IMapClientMetadataDocumentToClient metadataMapper,
+        IHttpContextAccessor httpContextAccessor,
+        IOptions<DynamicClientManagementOptions> options,
+        ILogger<DynamicClientManagementService> logger,
+        IRegistrationAccessTokenFactory? tokenFactory,
+        IPersistedGrantStore? persistedGrantStore = null)
     {
         _clientStore = clientStore;
         _tokenStore = tokenStore;
+        _persistedGrantStore = persistedGrantStore;
         _metadataMapper = metadataMapper;
         _httpContextAccessor = httpContextAccessor;
-        _options = options.Value;
+        _options = options;
+        _tokenFactory = tokenFactory;
         _logger = logger;
     }
     
@@ -69,17 +86,13 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         }
 
         var registrationClientUri = GetRegistrationClientUri(client.ClientId);
-        var (rawToken, tokenHash) = GenerateToken(client, requestDto);
-        var clientIdIssuedAt = DateTimeOffset.UtcNow;
+        var (rawToken, token) = _tokenFactory?.Create(client.ClientId)
+            ?? new DefaultRegistrationAccessTokenFactory(_options)
+                .Create(client.ClientId, GenerateToken(client, requestDto));
         var clientProperties = new ClientPropertyAccessor(client);
-        clientProperties.ClientIdIssuedAt = clientIdIssuedAt;
+        clientProperties.ClientIdIssuedAt = token.CreatedAt;
 
-        await _tokenStore.StoreAsync(new DynamicClientManagementToken
-        {
-            ClientId = client.ClientId,
-            TokenHash = tokenHash,
-            CreatedAt = clientIdIssuedAt
-        }, cancellationToken);
+        await _tokenStore.StoreAsync(token, cancellationToken);
 
         try
         {
@@ -89,7 +102,7 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         {
             try
             {
-                await _tokenStore.RevokeAsync(client.ClientId, tokenHash, CancellationToken.None);
+                await _tokenStore.RevokeAsync(client.ClientId, token.TokenHash, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -110,26 +123,76 @@ public class DynamicClientManagementService : IDynamicClientManagementService
             ClientSecret = generatedClientSecret,
             RegistrationAccessToken = rawToken,
             RegistrationClientUri = registrationClientUri,
-            ClientIdIssuedAt = clientIdIssuedAt,
+            ClientIdIssuedAt = token.CreatedAt,
             ClientSecretExpiresAt = generatedClientSecret is null ? null : DateTimeOffset.UnixEpoch,
             OriginalRequestDto = requestDto
         };
     }
     
 
+    /// <inheritdoc />
+    public async Task<bool> DeleteAsync(
+        string clientId, string registrationAccessToken, CancellationToken cancellationToken = default)
+    {
+        if (await _clientStore.DeleteClientAsync(clientId, cancellationToken))
+        {
+            // The client has been removed, so a disconnected caller cannot cancel cleanup.
+            try
+            {
+                await _tokenStore.RevokeAllAsync(clientId, CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning("Could not revoke registration access tokens for deleted client {ClientId}. {ExceptionType}",
+                    clientId, exception.GetType().Name);
+            }
+
+            try
+            {
+                if (_persistedGrantStore is not null)
+                {
+                    await _persistedGrantStore.RemoveAllAsync(new PersistedGrantFilter { ClientId = clientId });
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning("Could not remove persisted grants for deleted client {ClientId}. {ExceptionType}",
+                    clientId, exception.GetType().Name);
+            }
+
+            return true;
+        }
+
+        var tokenHash = RegistrationAccessTokenHash.Compute(registrationAccessToken);
+        if (tokenHash is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await _tokenStore.RevokeAsync(clientId, tokenHash, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning("Could not revoke a registration access token for a missing client. {ExceptionType}",
+                exception.GetType().Name);
+        }
+
+        return false;
+    }
+
     private string GetRegistrationClientUri(string clientId)
     {
         var request = _httpContextAccessor.HttpContext?.Request
             ?? throw new InvalidOperationException("No HTTP request is available for dynamic client registration.");
-        var path = new PathString($"{_options.RegisterPath.TrimEnd('/')}/{Uri.EscapeDataString(clientId)}");
+        var path = new PathString($"{_options.Value.RegisterPath.TrimEnd('/')}/{Uri.EscapeDataString(clientId)}");
         return UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase, path);
     }
 
     protected virtual (string raw, string hash) GenerateToken(Client client, RegisterRequestDTO requestDto)
     {
-        var tokenBytes = RandomNumberGenerator.GetBytes(32);
-        var token = WebEncoders.Base64UrlEncode(tokenBytes);
-        var tokenHash = Convert.ToBase64String(SHA256.HashData(tokenBytes));
+        var (token, tokenHash) = DefaultRegistrationAccessTokenFactory.GenerateToken();
         
         return (token, tokenHash);
     }
