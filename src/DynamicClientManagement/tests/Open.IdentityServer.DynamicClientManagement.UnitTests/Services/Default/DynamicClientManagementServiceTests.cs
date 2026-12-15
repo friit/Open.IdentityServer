@@ -17,9 +17,14 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
+using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Parser.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Default;
 using Open.IdentityServer.DynamicClientManagement.Stores;
+using Open.IdentityServer.DynamicClientManagement.Validation;
+using Open.IdentityServer.DynamicClientManagement.Validation.Models;
+using Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
 using Open.IdentityServer.Stores;
@@ -41,6 +46,7 @@ public class DynamicClientManagementServiceTests
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly Mock<IPersistedGrantStore> _grants = new();
     private readonly Mock<ILogger<DynamicClientManagementService>> _logger = new();
+    private readonly Mock<IDynamicClientManagementValidator> _validator = new();
 
     public DynamicClientManagementServiceTests()
     {
@@ -58,6 +64,10 @@ public class DynamicClientManagementServiceTests
         
         _store = Mock.Of<IDynamicClientManagementStore>();
         _tokenStore = Mock.Of<IDynamicClientManagementTokenStore>();
+        _validator.Setup(validator => validator.ValidateRegisterRequestAsync(
+                It.IsAny<RegistrationRequestParseResult>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RegistrationRequestParseResult request, CancellationToken _) =>
+                new RegistrationRequestValidationResult(request.RequestDto));
         _subject = new DynamicClientManagementService(
             _store,
             _tokenStore,
@@ -65,8 +75,28 @@ public class DynamicClientManagementServiceTests
             _httpContextAccessor,
             Options.Create(_options),
             _logger.Object,
-            new DefaultRegistrationAccessTokenFactory(Options.Create(_options)),
+            _validator.Object,
+            Mock.Of<IDynamicClientManagementResponseGenerator>(),
+            new DefaultDynamicClientManagementTokenFactory(Options.Create(_options)),
             _grants.Object);
+    }
+
+    [Fact]
+    public async Task register_when_validation_fails_does_not_save_the_client_or_token()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var request = AsParsedRequest(new RegisterRequestDTO());
+        var error = new SoftwareStatementRequiredError();
+        _validator.Setup(validator => validator.ValidateRegisterRequestAsync(request, cancellationToken))
+            .ReturnsAsync(new RegistrationRequestValidationResult(request.RequestDto, error));
+
+        var register = () => _subject.RegisterAsync(request, cancellationToken);
+
+        var exception = await register.Should().ThrowAsync<InvalidDynamicClientManagementRequestException>();
+        exception.Which.Error.Should().Be(error.Error);
+        exception.Which.ErrorDescription.Should().Be(error.ErrorDescription);
+        Mock.Get(_store).VerifyNoOtherCalls();
+        Mock.Get(_tokenStore).VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -78,7 +108,7 @@ public class DynamicClientManagementServiceTests
             TokenEndpointAuthMethod = "none"
         };
 
-        var result = await _subject.RegisterAsync(request, TestContext.Current.CancellationToken);
+        var result = await _subject.RegisterAsync(AsParsedRequest(request), TestContext.Current.CancellationToken);
 
         result.ClientSecret.Should().BeNull();
         result.Client.RequireClientSecret.Should().BeFalse();
@@ -100,7 +130,7 @@ public class DynamicClientManagementServiceTests
             TokenEndpointAuthMethod = "client_secret_basic"
         };
 
-        var result = await _subject.RegisterAsync(request, TestContext.Current.CancellationToken);
+        var result = await _subject.RegisterAsync(AsParsedRequest(request), TestContext.Current.CancellationToken);
 
         result.ClientSecret.Should().NotBeNullOrWhiteSpace();
         result.Client.RequireClientSecret.Should().BeTrue();
@@ -124,7 +154,7 @@ public class DynamicClientManagementServiceTests
             TokenEndpointAuthMethod = "client_secret_post"
         };
 
-        var result = await _subject.RegisterAsync(request, TestContext.Current.CancellationToken);
+        var result = await _subject.RegisterAsync(AsParsedRequest(request), TestContext.Current.CancellationToken);
 
         result.ClientSecret.Should().NotBeNullOrWhiteSpace();
         result.Client.RequireClientSecret.Should().BeTrue();
@@ -163,7 +193,7 @@ public class DynamicClientManagementServiceTests
             JsonWebKeySet = jwksDocument.RootElement.Clone()
         };
 
-        var result = await _subject.RegisterAsync(request, TestContext.Current.CancellationToken);
+        var result = await _subject.RegisterAsync(AsParsedRequest(request), TestContext.Current.CancellationToken);
 
         result.ClientSecret.Should().BeNull();
         result.Client.RequireClientSecret.Should().BeTrue();
@@ -189,7 +219,7 @@ public class DynamicClientManagementServiceTests
             TokenEndpointAuthMethod = "private_key_jwt"
         };
 
-        var act = async () => await _subject.RegisterAsync(request, TestContext.Current.CancellationToken);
+        var act = async () => await _subject.RegisterAsync(AsParsedRequest(request), TestContext.Current.CancellationToken);
 
         await act.Should()
             .ThrowAsync<InvalidDynamicClientManagementRequestException>()
@@ -205,7 +235,7 @@ public class DynamicClientManagementServiceTests
         var request = CreateRegisterRequest();
         request.TokenEndpointAuthMethod = "client_secret_basic";
 
-        var result = await _subject.RegisterAsync(request, cancellationToken);
+        var result = await _subject.RegisterAsync(AsParsedRequest(request), cancellationToken);
 
         Mock.Get(_tokenStore).Verify(store => store.StoreAsync(
             It.Is<DynamicClientManagementToken>(token =>
@@ -237,7 +267,7 @@ public class DynamicClientManagementServiceTests
         
         
         // Act
-        var result = await _subject.RegisterAsync(request, TestContext.Current.CancellationToken);
+        var result = await _subject.RegisterAsync(AsParsedRequest(request), TestContext.Current.CancellationToken);
         result.RegistrationAccessToken.Should().NotBeNullOrWhiteSpace();
 
         // Generate expected token hash for comparison.
@@ -313,7 +343,6 @@ public class DynamicClientManagementServiceTests
         properties.SoftwareVersion.Should().Be("software_version");
     
         result.RegistrationClientUri.Should().Be($"https://localhost/connect/register/{result.Client.ClientId}");
-        result.OriginalRequestDto.Should().Be(request);
     }
 
     [Fact]
@@ -325,7 +354,7 @@ public class DynamicClientManagementServiceTests
             .Setup(store => store.StoreAsync(It.IsAny<DynamicClientManagementToken>(), cancellationToken))
             .ThrowsAsync(failure);
 
-        Func<Task> register = () => _subject.RegisterAsync(new RegisterRequestDTO(), cancellationToken);
+        Func<Task> register = () => _subject.RegisterAsync(AsParsedRequest(new RegisterRequestDTO()), cancellationToken);
         (await register.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
 
         Mock.Get(_store).Verify(store => store.RegisterClientAsync(It.IsAny<Client>(), It.IsAny<CancellationToken>()),
@@ -347,12 +376,29 @@ public class DynamicClientManagementServiceTests
             .Callback(() => cancellation.Cancel())
             .ThrowsAsync(failure);
 
-        Func<Task> register = () => _subject.RegisterAsync(new RegisterRequestDTO(), cancellation.Token);
+        Func<Task> register = () => _subject.RegisterAsync(AsParsedRequest(new RegisterRequestDTO()), cancellation.Token);
         (await register.Should().ThrowAsync<OperationCanceledException>()).Which.Should().BeSameAs(failure);
 
         storedToken.Should().NotBeNull();
         Mock.Get(_tokenStore).Verify(
             store => store.RevokeAsync(storedToken!.ClientId, storedToken.TokenHash, CancellationToken.None), Times.Once);
+    }
+
+    [Fact]
+    public async Task delete_with_an_invalid_token_does_not_touch_the_registration()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        _validator.Setup(validator => validator.ValidateTokenAsync(DeleteClientId, RegistrationAccessToken, cancellationToken))
+            .ReturnsAsync(false);
+
+        var deleted = await _subject.DeleteAsync(DeleteClientId, RegistrationAccessToken, cancellationToken);
+
+        deleted.Should().BeFalse();
+        _validator.Verify(validator => validator.ValidateTokenAsync(DeleteClientId, RegistrationAccessToken, cancellationToken),
+            Times.Once);
+        Mock.Get(_store).VerifyNoOtherCalls();
+        Mock.Get(_tokenStore).VerifyNoOtherCalls();
+        _grants.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -364,6 +410,7 @@ public class DynamicClientManagementServiceTests
         bool tokenRevocationFails, bool grantCleanupFails)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        AuthorizeDeletion(cancellationToken);
         Mock.Get(_store).Setup(store => store.DeleteClientAsync(DeleteClientId, cancellationToken)).ReturnsAsync(true);
         Mock.Get(_tokenStore).Setup(store => store.RevokeAllAsync(DeleteClientId, CancellationToken.None))
             .Returns(() => tokenRevocationFails
@@ -391,6 +438,7 @@ public class DynamicClientManagementServiceTests
     public async Task delete_when_client_is_missing_attempts_to_revoke_only_the_presented_token(bool revocationFails)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        AuthorizeDeletion(cancellationToken);
         var tokenHash = Convert.ToBase64String(SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
         Mock.Get(_store).Setup(store => store.DeleteClientAsync(DeleteClientId, cancellationToken)).ReturnsAsync(false);
         Mock.Get(_tokenStore).Setup(store => store.RevokeAsync(DeleteClientId, tokenHash, CancellationToken.None))
@@ -411,6 +459,7 @@ public class DynamicClientManagementServiceTests
     public async Task delete_when_client_store_fails_does_not_start_cleanup()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        AuthorizeDeletion(cancellationToken);
         var error = new InvalidOperationException("Client store unavailable.");
         Mock.Get(_store).Setup(store => store.DeleteClientAsync(DeleteClientId, cancellationToken)).ThrowsAsync(error);
 
@@ -430,6 +479,12 @@ public class DynamicClientManagementServiceTests
             It.IsAny<Exception?>(),
             It.IsAny<Func<It.IsAnyType, Exception?, string>>()), expected ? Times.Once() : Times.Never());
     }
+
+    private void AuthorizeDeletion(CancellationToken cancellationToken) =>
+        _validator.Setup(validator => validator.ValidateTokenAsync(DeleteClientId, RegistrationAccessToken, cancellationToken))
+            .ReturnsAsync(true);
+
+    private static RegistrationRequestParseResult AsParsedRequest(RegisterRequestDTO request) => new() { RequestDto = request };
 
     private static string HashSharedSecret(string sharedSecret)
     {

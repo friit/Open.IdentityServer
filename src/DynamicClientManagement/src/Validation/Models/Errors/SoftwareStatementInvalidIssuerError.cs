@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the software statement failed issuer validation.
+/// </summary>
 public sealed record SoftwareStatementInvalidIssuerError()
     : SoftwareStatementValidationError("Software Statement issuer is invalid.");

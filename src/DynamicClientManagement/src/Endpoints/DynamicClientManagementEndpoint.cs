@@ -2,7 +2,6 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root for license information.
 
 using System.Net;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
@@ -11,15 +10,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser;
 using Open.IdentityServer.DynamicClientManagement.Services;
-using Open.IdentityServer.DynamicClientManagement.Services.Default;
-using Open.IdentityServer.DynamicClientManagement.Stores;
-using Open.IdentityServer.DynamicClientManagement.Validation;
 
 namespace Open.IdentityServer.DynamicClientManagement.Endpoints;
 
@@ -28,14 +23,9 @@ namespace Open.IdentityServer.DynamicClientManagement.Endpoints;
 /// </summary>
 public class DynamicClientManagementEndpoint
 {
-    private readonly IDynamicClientManagementStore _clientStore;
     private readonly IDynamicClientManagementRequestParser _registrationRequestParser;
-    private readonly IDynamicClientManagementValidator _validator;
     private readonly IDynamicClientManagementService _service;
     private readonly IDynamicClientManagementResponseGenerator _responseGenerator;
-    private readonly IDynamicClientManagementTokenStore _tokenStore;
-    private readonly IOptions<DynamicClientManagementOptions> _options;
-    private readonly IRegistrationAccessTokenFactory _tokenFactory;
 
     private readonly ILogger<DynamicClientManagementEndpoint> _logger;
 
@@ -43,46 +33,18 @@ public class DynamicClientManagementEndpoint
     /// Initializes a new instance of the <see cref="DynamicClientManagementEndpoint"/> class.
     /// </summary>
     /// <param name="registrationRequestParser">Parses incoming registration requests.</param>
-    /// <param name="validator">Validates parsed registration requests.</param>
-    /// <param name="service">Performs client registration.</param>
+    /// <param name="service">Manages client registrations.</param>
     /// <param name="responseGenerator">Creates the registration response payload.</param>
-    /// <param name="clientStore">Looks up stored clients.</param>
-    /// <param name="tokenStore">Stores registration access tokens.</param>
     /// <param name="logger">The logger used to write diagnostic messages.</param>
     public DynamicClientManagementEndpoint(
         IDynamicClientManagementRequestParser registrationRequestParser,
-        IDynamicClientManagementValidator validator,
         IDynamicClientManagementService service,
         IDynamicClientManagementResponseGenerator responseGenerator,
-        IDynamicClientManagementStore clientStore,
-        IDynamicClientManagementTokenStore tokenStore,
         ILogger<DynamicClientManagementEndpoint> logger)
-        : this(registrationRequestParser, validator, service, responseGenerator, clientStore, tokenStore, logger,
-            Options.Create(new DynamicClientManagementOptions()), null)
-    {
-    }
-
-    /// <summary>Initializes the endpoint with the host's registration access token policy.</summary>
-    public DynamicClientManagementEndpoint(
-        IDynamicClientManagementRequestParser registrationRequestParser,
-        IDynamicClientManagementValidator validator,
-        IDynamicClientManagementService service,
-        IDynamicClientManagementResponseGenerator responseGenerator,
-        IDynamicClientManagementStore clientStore,
-        IDynamicClientManagementTokenStore tokenStore,
-        ILogger<DynamicClientManagementEndpoint> logger,
-        IOptions<DynamicClientManagementOptions> options,
-        IRegistrationAccessTokenFactory? tokenFactory)
     {
         _registrationRequestParser = registrationRequestParser;
         _service = service;
-        _clientStore = clientStore;
         _responseGenerator = responseGenerator;
-        _tokenStore = tokenStore;
-        _options = options;
-        _tokenFactory = tokenFactory ?? new DefaultRegistrationAccessTokenFactory(options);
-
-        _validator = validator;
         _logger = logger;
     }
 
@@ -116,92 +78,29 @@ public class DynamicClientManagementEndpoint
         }
         
         var request = await _registrationRequestParser.ParseGetRequestAsync(context, clientId, context.RequestAborted);
-        if (string.IsNullOrWhiteSpace(request.Token))
+        if (string.IsNullOrWhiteSpace(request.DCMToken))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers.WWWAuthenticate = "Bearer";
-            context.Response.Headers.CacheControl = "no-store";
-            context.Response.Headers.Pragma = "no-cache";
+            SetNoCacheHeaders(context.Response);
             return;
         }
 
-        if (!await _validator.ValidateTokenAsync(clientId, request.Token, context.RequestAborted))
-        {
-            await WriteInvalidTokenResultAsync(context);
-            return;
-        }
-
-        var foundClient = await _clientStore.FindClientByIdAsync(clientId);
-        if (foundClient is null)
-        {
-            var tokenHash = RegistrationAccessTokenHash.Compute(request.Token);
-            if (tokenHash is not null)
-            {
-                try
-                {
-                    await _tokenStore.RevokeAsync(clientId, tokenHash, context.RequestAborted);
-                }
-                catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
-                {
-                    _logger.LogWarning(ex, "Could not revoke a registration access token for a missing client");
-                }
-            }
-
-            await WriteInvalidTokenResultAsync(context);
-            return;
-        }
-
-        var response = await _responseGenerator.GenerateGetResponseAsync(foundClient, context.RequestAborted);
         var httpRequest = context.Request;
-        response = response with
+        var registrationClientUri = UriHelper.BuildAbsolute(
+            httpRequest.Scheme, httpRequest.Host, httpRequest.PathBase, httpRequest.Path);
+
+        var response = await _service.ReadAsync(clientId, request.DCMToken, context.RequestAborted);
+        if (response is null)
         {
-            ClientSecret = null,
-            AdditionalMetadata = response.AdditionalMetadata
-                ?.Where(property => !property.Key.Equals("client_secret", StringComparison.OrdinalIgnoreCase))
-                .ToDictionary(property => property.Key, property => property.Value, StringComparer.Ordinal),
-            RegistrationClientUri = UriHelper.BuildAbsolute(
-                httpRequest.Scheme, httpRequest.Host, httpRequest.PathBase, httpRequest.Path)
-        };
-
-        var responseToken = request.Token;
-        if (_options.Value.RegistrationAccessTokenRotation is { EnableRotation: true, RotateAfter: { } rotateAfter })
-        {
-            var tokenHash = RegistrationAccessTokenHash.Compute(request.Token);
-            if (tokenHash is null)
-            {
-                await WriteInvalidTokenResultAsync(context);
-                return;
-            }
-
-            var current = await _tokenStore.FindAsync(clientId, tokenHash, context.RequestAborted);
-            var now = DateTimeOffset.UtcNow;
-            if (current is null || current.RevokedAt.HasValue || current.ExpiresAt <= now)
-            {
-                await WriteInvalidTokenResultAsync(context);
-                return;
-            }
-
-            if (now - current.CreatedAt >= rotateAfter)
-            {
-                var (replacement, record) = _tokenFactory.Create(clientId);
-                if (!await _tokenStore.ReplaceAsync(clientId, tokenHash, record, context.RequestAborted))
-                {
-                    await WriteInvalidTokenResultAsync(context);
-                    return;
-                }
-
-                responseToken = replacement;
-            }
+            await WriteInvalidTokenResultAsync(context);
+            return;
         }
 
-        await WriteOkResultAsync(context, response with { RegistrationAccessToken = responseToken });
+        await WriteOkResultAsync(context, response with { RegistrationClientUri = registrationClientUri });
     }
 
-    private Task WriteInvalidTokenResultAsync(HttpContext context)
-    {
-        context.Response.Headers.WWWAuthenticate = $"Bearer error=\"{Constants.RegisterErrors.InvalidToken}\"";
-        return WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidToken, null, HttpStatusCode.Unauthorized);
-    }
+  
 
     /// <summary>Deletes a registration authenticated by its registration access token.</summary>
     public async Task ProcessDeleteAsync(HttpContext context, string clientId)
@@ -229,23 +128,16 @@ public class DynamicClientManagementEndpoint
         var cancellationToken = context.RequestAborted;
         try
         {
-            var token = await _registrationRequestParser.ParseDeleteRequestAsync(context, clientId, cancellationToken);
-            if (string.IsNullOrWhiteSpace(token))
+            var request = await _registrationRequestParser.ParseDeleteRequestAsync(context, clientId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(request.DCMToken))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 context.Response.Headers.WWWAuthenticate = "Bearer";
-                context.Response.Headers.CacheControl = "no-store";
-                context.Response.Headers.Pragma = "no-cache";
+                SetNoCacheHeaders(context.Response);
                 return;
             }
 
-            if (!await _validator.ValidateTokenAsync(clientId, token, cancellationToken))
-            {
-                await WriteInvalidTokenResultAsync(context);
-                return;
-            }
-
-            if (!await _service.DeleteAsync(clientId, token, cancellationToken))
+            if (!await _service.DeleteAsync(request.ClientId, request.DCMToken, cancellationToken))
             {
                 await WriteInvalidTokenResultAsync(context);
                 return;
@@ -260,8 +152,7 @@ public class DynamicClientManagementEndpoint
         }
 
         context.Response.StatusCode = StatusCodes.Status204NoContent;
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.Pragma = "no-cache";
+        SetNoCacheHeaders(context.Response);
     }
 
     /// <summary>
@@ -300,39 +191,8 @@ public class DynamicClientManagementEndpoint
                 context.RequestAborted
             );
 
-            // Validate request
-            var validationResult = await _validator.ValidateRegisterRequestAsync(parseResult, context.RequestAborted);
-            if (validationResult.IsError)
-            {
-                _logger.LogError("Invalid register request {errors}", string.Join(",\n ", validationResult.Errors.Select(error => error.ToMessage())));
-
-                var validationError = validationResult.Errors[0];
-                var errorDescription = string.Join(
-                    ",\n ",
-                    validationResult.Errors
-                        .Select(error => error.ErrorDescription)
-                        .Where(description => !string.IsNullOrWhiteSpace(description)));
-
-                await WriteErrorResultAsync(
-                    context,
-                    validationError.Error,
-                    string.IsNullOrWhiteSpace(errorDescription) ? null : errorDescription
-                );
-
-                return;
-            }
-
-            // Register client
-            var result = await _service.RegisterAsync(validationResult.RequestDto, context.RequestAborted);
-
-            // Generate response DTO
-            var response = await _responseGenerator.GenerateRegisterResponseAsync(result with
-            {
-                AppliedSoftwareStatement = parseResult.SoftwareStatement?.RawData
-            }, context.RequestAborted);
-
-
-            // Write response
+            var result = await _service.RegisterAsync(parseResult, context.RequestAborted);
+            var response = await _responseGenerator.GenerateRegisterResponseAsync(result, context.RequestAborted);
             await WriteCreatedResultAsync(context, response);
 
         }
@@ -373,7 +233,7 @@ public class DynamicClientManagementEndpoint
     /// </summary>
     /// <param name="context">The current HTTP context.</param>
     /// <param name="clientResponseDto">The response payload to return.</param>
-    protected Task WriteCreatedResultAsync(HttpContext context, ClientResponseDTO clientResponseDto)
+    protected Task WriteCreatedResultAsync(HttpContext context, ClientRegistrationResponseDTO clientResponseDto)
     {
         var hostOptions = context.RequestServices?.GetService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()
             ?.Value.SerializerOptions ?? JsonSerializerOptions.Web;
@@ -406,8 +266,7 @@ public class DynamicClientManagementEndpoint
         context.Response.StatusCode = (int)statusCode;
 
         context.Response.ContentType = "application/json";
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.Pragma = "no-cache";
+        SetNoCacheHeaders(context.Response);
 
         await context.Response.WriteAsJsonAsync(response, options);
     }
@@ -429,14 +288,29 @@ public class DynamicClientManagementEndpoint
         context.Response.StatusCode = (int)statusCode;
 
         context.Response.ContentType = "application/json";
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.Pragma = "no-cache";
+        SetNoCacheHeaders(context.Response);
 
         await context.Response.WriteAsJsonAsync(new
         {
             error,
             error_description = errorDescription
         });
+    }
+
+    /// <summary>
+    /// Writes a 401 Unauthorized response with an <c>invalid_token</c> bearer challenge.
+    /// </summary>
+    /// <param name="context">The current HTTP context.</param>
+    protected Task WriteInvalidTokenResultAsync(HttpContext context)
+    {
+        context.Response.Headers.WWWAuthenticate = $"Bearer error=\"{Constants.RegisterErrors.InvalidToken}\"";
+        return WriteErrorResultAsync(context, Constants.RegisterErrors.InvalidToken, null, HttpStatusCode.Unauthorized);
+    }
+
+    private static void SetNoCacheHeaders(HttpResponse response)
+    {
+        response.Headers.CacheControl = "no-store";
+        response.Headers.Pragma = "no-cache";
     }
 }
 

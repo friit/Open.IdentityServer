@@ -6,33 +6,36 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Services.Results;
 
 namespace Open.IdentityServer.DynamicClientManagement.Services.Default;
 
 /// <inheritdoc />
-public sealed class DefaultRegistrationAccessTokenFactory(IOptions<DynamicClientManagementOptions> options)
-    : IRegistrationAccessTokenFactory
+public sealed class DefaultDynamicClientManagementTokenFactory(IOptions<DynamicClientManagementOptions> options)
+    : IDynamicClientManagementTokenFactory
 {
     /// <inheritdoc />
-    public (string BearerToken, DynamicClientManagementToken Record) Create(string clientId)
+    public DynamicClientManagementTokenCreationResult Create(string clientId)
     {
         return Create(clientId, GenerateToken());
     }
 
-    internal (string BearerToken, DynamicClientManagementToken Record) Create(
+    internal DynamicClientManagementTokenCreationResult Create(
         string clientId, (string Raw, string Hash) token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         var issuedAt = DateTimeOffset.UtcNow;
         var lifetime = options.Value.RegistrationAccessTokenRotation.Lifetime;
 
-        return (token.Raw, new DynamicClientManagementToken
+        var record = new DynamicClientManagementToken
         {
             ClientId = clientId,
             TokenHash = token.Hash,
             CreatedAt = issuedAt,
             ExpiresAt = lifetime is { } duration ? issuedAt.Add(duration) : null
-        });
+        };
+
+        return new DynamicClientManagementTokenCreationResult(token.Raw, record);
     }
 
     internal static (string Raw, string Hash) GenerateToken()

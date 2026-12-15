@@ -9,9 +9,12 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
+using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Parser.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.DynamicClientManagement.Stores;
+using Open.IdentityServer.DynamicClientManagement.Validation;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
 using Open.IdentityServer.Stores;
@@ -21,11 +24,14 @@ namespace Open.IdentityServer.DynamicClientManagement.Services.Default;
 public class DynamicClientManagementService : IDynamicClientManagementService
 {
     private readonly IOptions<DynamicClientManagementOptions> _options;
-    private readonly IRegistrationAccessTokenFactory? _tokenFactory;
+    private readonly IDynamicClientManagementTokenFactory? _tokenFactory;
+    private readonly IDynamicClientManagementSecretGenerator _clientSecretGenerator;
     private readonly IDynamicClientManagementStore _clientStore;
     private readonly IDynamicClientManagementTokenStore _tokenStore;
     private readonly IPersistedGrantStore? _persistedGrantStore;
     private readonly IMapClientMetadataDocumentToClient _metadataMapper;
+    private readonly IDynamicClientManagementValidator _validator;
+    private readonly IDynamicClientManagementResponseGenerator _responseGenerator;
     private readonly ILogger<DynamicClientManagementService> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
 
@@ -35,36 +41,48 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         IMapClientMetadataDocumentToClient metadataMapper,
         IHttpContextAccessor httpContextAccessor,
         IOptions<DynamicClientManagementOptions> options,
-        ILogger<DynamicClientManagementService> logger)
-        : this(clientStore, tokenStore, metadataMapper, httpContextAccessor, options, logger, null)
-    {
-    }
-
-    public DynamicClientManagementService(
-        IDynamicClientManagementStore clientStore,
-        IDynamicClientManagementTokenStore tokenStore,
-        IMapClientMetadataDocumentToClient metadataMapper,
-        IHttpContextAccessor httpContextAccessor,
-        IOptions<DynamicClientManagementOptions> options,
         ILogger<DynamicClientManagementService> logger,
-        IRegistrationAccessTokenFactory? tokenFactory,
-        IPersistedGrantStore? persistedGrantStore = null)
+        IDynamicClientManagementValidator validator,
+        IDynamicClientManagementResponseGenerator responseGenerator,
+        IDynamicClientManagementTokenFactory? tokenFactory = null,
+        IPersistedGrantStore? persistedGrantStore = null,
+        IDynamicClientManagementSecretGenerator? clientSecretGenerator = null)
     {
         _clientStore = clientStore;
         _tokenStore = tokenStore;
         _persistedGrantStore = persistedGrantStore;
         _metadataMapper = metadataMapper;
+        _validator = validator;
+        _responseGenerator = responseGenerator;
         _httpContextAccessor = httpContextAccessor;
         _options = options;
         _tokenFactory = tokenFactory;
+        _clientSecretGenerator = clientSecretGenerator ?? new DefaultClientSecretGenerator();
         _logger = logger;
     }
     
 
-    public async Task<DynamicClientManagementClientResult> RegisterAsync(RegisterRequestDTO requestDto, CancellationToken cancellationToken = default)
+    /// <inheritdoc />
+    public async Task<DynamicClientManagementClientResult> RegisterAsync(
+        RegistrationRequestParseResult request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        var validationResult = await _validator.ValidateRegisterRequestAsync(request, cancellationToken);
+        if (validationResult.IsError)
+        {
+            var errorDescription = string.Join(
+                ",\n ",
+                validationResult.Errors
+                    .Select(error => error.ErrorDescription)
+                    .Where(description => !string.IsNullOrWhiteSpace(description)));
+
+            throw new InvalidDynamicClientManagementRequestException(
+                validationResult.Errors[0].Error,
+                string.IsNullOrWhiteSpace(errorDescription) ? null : errorDescription);
+        }
+
+        var requestDto = validationResult.RequestDto;
         Client client;
         try
         {
@@ -76,7 +94,7 @@ public class DynamicClientManagementService : IDynamicClientManagementService
                 Constants.RegisterErrors.InvalidClientMetadata, ex.Message, innerException: ex);
         }
 
-        var tokenEndpointAuthMethod = requestDto.TokenEndpointAuthMethod ?? "client_secret_basic";
+        var tokenEndpointAuthMethod = requestDto.TokenEndpointAuthMethod ?? Constants.TokenEndpointAuthMethod.ClientSecretBasic;
         var generatedClientSecret = GenerateClientSecret(tokenEndpointAuthMethod);
         client.ClientId = GenerateClientId();
         if (generatedClientSecret is not null)
@@ -86,9 +104,10 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         }
 
         var registrationClientUri = GetRegistrationClientUri(client.ClientId);
-        var (rawToken, token) = _tokenFactory?.Create(client.ClientId)
-            ?? new DefaultRegistrationAccessTokenFactory(_options)
+        var tokenCreation = _tokenFactory?.Create(client.ClientId)
+            ?? new DefaultDynamicClientManagementTokenFactory(_options)
                 .Create(client.ClientId, GenerateToken(client, requestDto));
+        var token = tokenCreation.Record;
         var clientProperties = new ClientPropertyAccessor(client);
         clientProperties.ClientIdIssuedAt = token.CreatedAt;
 
@@ -121,19 +140,104 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         {
             Client = client,
             ClientSecret = generatedClientSecret,
-            RegistrationAccessToken = rawToken,
+            RegistrationAccessToken = tokenCreation.BearerToken,
             RegistrationClientUri = registrationClientUri,
             ClientIdIssuedAt = token.CreatedAt,
             ClientSecretExpiresAt = generatedClientSecret is null ? null : DateTimeOffset.UnixEpoch,
-            OriginalRequestDto = requestDto
+            AppliedSoftwareStatement = request.SoftwareStatement?.RawData
         };
     }
     
 
     /// <inheritdoc />
+    public async Task<ClientReadResponseDTO?> ReadAsync(
+        string clientId, string registrationAccessToken, CancellationToken cancellationToken = default)
+    {
+        if (!await _validator.ValidateTokenAsync(clientId, registrationAccessToken, cancellationToken))
+        {
+            return null;
+        }
+
+        var client = await _clientStore.FindClientByIdAsync(clientId);
+        if (client is null)
+        {
+            await RevokeMissingRegistrationTokenAsync(clientId, registrationAccessToken, cancellationToken);
+            return null;
+        }
+
+        var response = await _responseGenerator.GenerateGetResponseAsync(client, cancellationToken);
+        response = response with
+        {
+            ClientSecret = null,
+            AdditionalMetadata = response.AdditionalMetadata
+                ?.Where(property => !property.Key.Equals(Constants.ClientMetadata.ClientSecret, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(property => property.Key, property => property.Value, StringComparer.Ordinal)
+        };
+
+        var responseToken = await RotateReadTokenIfDueAsync(clientId, registrationAccessToken, cancellationToken);
+        return responseToken is null ? null : response with { RegistrationAccessToken = responseToken };
+    }
+
+    private async Task RevokeMissingRegistrationTokenAsync(
+        string clientId, string registrationAccessToken, CancellationToken cancellationToken)
+    {
+        var tokenHash = RegistrationAccessTokenHash.Compute(registrationAccessToken);
+        if (tokenHash is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _tokenStore.RevokeAsync(clientId, tokenHash, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Could not revoke a registration access token for a missing client");
+        }
+    }
+
+    private async Task<string?> RotateReadTokenIfDueAsync(
+        string clientId, string registrationAccessToken, CancellationToken cancellationToken)
+    {
+        if (_options.Value.RegistrationAccessTokenRotation is not { EnableRotation: true, RotateAfter: { } rotateAfter })
+        {
+            return registrationAccessToken;
+        }
+
+        var tokenHash = RegistrationAccessTokenHash.Compute(registrationAccessToken);
+        if (tokenHash is null)
+        {
+            return null;
+        }
+
+        var current = await _tokenStore.FindAsync(clientId, tokenHash, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        if (current is null || current.RevokedAt.HasValue || current.ExpiresAt <= now)
+        {
+            return null;
+        }
+
+        if (now - current.CreatedAt < rotateAfter)
+        {
+            return registrationAccessToken;
+        }
+
+        var replacement = (_tokenFactory ?? new DefaultDynamicClientManagementTokenFactory(_options)).Create(clientId);
+        return await _tokenStore.ReplaceAsync(clientId, tokenHash, replacement.Record, cancellationToken)
+            ? replacement.BearerToken
+            : null;
+    }
+
+    /// <inheritdoc />
     public async Task<bool> DeleteAsync(
         string clientId, string registrationAccessToken, CancellationToken cancellationToken = default)
     {
+        if (!await _validator.ValidateTokenAsync(clientId, registrationAccessToken, cancellationToken))
+        {
+            return false;
+        }
+
         if (await _clientStore.DeleteClientAsync(clientId, cancellationToken))
         {
             // The client has been removed, so a disconnected caller cannot cancel cleanup.
@@ -192,7 +296,7 @@ public class DynamicClientManagementService : IDynamicClientManagementService
 
     protected virtual (string raw, string hash) GenerateToken(Client client, RegisterRequestDTO requestDto)
     {
-        var (token, tokenHash) = DefaultRegistrationAccessTokenFactory.GenerateToken();
+        var (token, tokenHash) = DefaultDynamicClientManagementTokenFactory.GenerateToken();
         
         return (token, tokenHash);
     }
@@ -202,18 +306,16 @@ public class DynamicClientManagementService : IDynamicClientManagementService
         return Guid.NewGuid().ToString();
     }
     
-    protected virtual string? GenerateClientSecret(string tokenEndpointAuthMethod)
-    {
-        
-        return tokenEndpointAuthMethod switch{
-            "none" => null,
-            "client_secret_basic" or "client_secret_post" => Guid.NewGuid().ToString(),
-            "private_key_jwt" => null,
+    protected virtual string? GenerateClientSecret(string tokenEndpointAuthMethod) =>
+        tokenEndpointAuthMethod switch
+        {
+            Constants.TokenEndpointAuthMethod.None or Constants.TokenEndpointAuthMethod.PrivateKeyJwt => null,
+            Constants.TokenEndpointAuthMethod.ClientSecretBasic or Constants.TokenEndpointAuthMethod.ClientSecretPost
+                => _clientSecretGenerator.GenerateSharedSecret(),
             _ => throw new InvalidDynamicClientManagementRequestException(
                 Constants.RegisterErrors.InvalidClientMetadata,
                 $"token_endpoint_auth_method '{tokenEndpointAuthMethod}' is not supported.")
         };
-    }
 
     protected virtual string HashSharedSecret(string sharedSecret)
     {

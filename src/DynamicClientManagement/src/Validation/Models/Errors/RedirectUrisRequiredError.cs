@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the request supplies no <c>redirect_uris</c> for a grant type that requires a redirect URI.
+/// </summary>
 public sealed record RedirectUrisRequiredError()
     : ClientMetadataValidationError("redirect_uris must be provided.");

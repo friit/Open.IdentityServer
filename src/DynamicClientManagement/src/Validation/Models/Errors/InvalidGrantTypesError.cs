@@ -3,4 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the requested grant types are invalid or incompatible with the requested client configuration.
+/// </summary>
+/// <param name="Reason">The reason the requested grant types were rejected.</param>
 public sealed record InvalidGrantTypesError(string Reason) : ClientMetadataValidationError(Reason);

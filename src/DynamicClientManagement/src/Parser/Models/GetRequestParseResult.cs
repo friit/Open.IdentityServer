@@ -8,8 +8,8 @@ public sealed class GetRequestParseResult
     public required string ClientId { get; init; }
 
     /// <summary>
-    /// Gets the access token extracted from the request.
+    /// The Dynamic Client Management bearer token from the <c>Authorization</c> header, if present.
     /// </summary>
-    public string? Token { get; init; }
+    public string? DCMToken { get; init; }
 }
 

@@ -35,6 +35,7 @@ public class DefaultSoftwareStatementValidator : ISoftwareStatementValidator
         _logger = logger;
     }
 
+    /// <inheritdoc />
     public async Task<SoftwareStatementValidationResult> ValidateAsync(JwtSecurityToken softwareStatement, CancellationToken cancellationToken)
     {
         _logger.LogTrace("Validating Software Statement");

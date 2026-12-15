@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the software statement has no issuer claim value.
+/// </summary>
 public sealed record SoftwareStatementIssuerRequiredError()
     : SoftwareStatementValidationError("Issuer is required.");

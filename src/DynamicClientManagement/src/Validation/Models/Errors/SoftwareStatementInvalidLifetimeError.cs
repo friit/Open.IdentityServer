@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the software statement failed lifetime validation.
+/// </summary>
 public sealed record SoftwareStatementInvalidLifetimeError()
     : SoftwareStatementValidationError("Software Statement lifetime is invalid.");

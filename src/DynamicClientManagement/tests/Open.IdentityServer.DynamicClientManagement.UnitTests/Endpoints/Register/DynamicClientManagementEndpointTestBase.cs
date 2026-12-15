@@ -7,14 +7,11 @@ using System.Threading.Tasks;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Moq;
-using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Endpoints;
 using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Parser;
 using Open.IdentityServer.DynamicClientManagement.Services;
-using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.DynamicClientManagement.Validation;
 using Xunit;
 
@@ -23,15 +20,13 @@ namespace Open.IdentityServer.DynamicClientManagement.UnitTests.Endpoints.Regist
 public abstract class DynamicClientManagementEndpointTestBase
 {
     protected HttpContext Context { get; }
-    protected DynamicClientManagementEndpoint Endpoint { get; }
+    private DynamicClientManagementEndpoint? _endpoint;
+    protected DynamicClientManagementEndpoint Endpoint => _endpoint ??= new DynamicClientManagementEndpoint(
+        Parser, Service, ResponseGenerator, NullLogger<DynamicClientManagementEndpoint>.Instance);
     protected IDynamicClientManagementRequestParser Parser { get; } = Mock.Of<IDynamicClientManagementRequestParser>();
     protected IDynamicClientManagementValidator Validator { get; } = Mock.Of<IDynamicClientManagementValidator>();
-    protected IDynamicClientManagementService Service { get; } = Mock.Of<IDynamicClientManagementService>();
+    protected IDynamicClientManagementService Service { get; init; } = Mock.Of<IDynamicClientManagementService>();
     protected IDynamicClientManagementResponseGenerator ResponseGenerator { get; } = Mock.Of<IDynamicClientManagementResponseGenerator>();
-    protected IDynamicClientManagementStore ClientStore { get; } = Mock.Of<IDynamicClientManagementStore>();
-    protected IDynamicClientManagementTokenStore TokenStore { get; } = Mock.Of<IDynamicClientManagementTokenStore>();
-    protected IRegistrationAccessTokenFactory TokenFactory { get; } = Mock.Of<IRegistrationAccessTokenFactory>();
-    protected DynamicClientManagementOptions EndpointOptions { get; } = new();
 
     protected DynamicClientManagementEndpointTestBase(string method)
     {
@@ -41,8 +36,6 @@ public abstract class DynamicClientManagementEndpointTestBase
         Context.Request.ContentType = "application/json";
         Context.Response.Body = new MemoryStream();
 
-        Endpoint = new DynamicClientManagementEndpoint(Parser, Validator, Service, ResponseGenerator, ClientStore,
-            TokenStore, NullLogger<DynamicClientManagementEndpoint>.Instance, Options.Create(EndpointOptions), TokenFactory);
     }
 
     protected static void ExpectNoCacheJsonResponse(HttpContext context)

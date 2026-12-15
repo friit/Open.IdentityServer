@@ -1,4 +1,4 @@
-﻿using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.Models;
 using Open.IdentityServer.Storage.Services;
@@ -9,10 +9,15 @@ namespace Open.IdentityServer.DynamicClientManagement.Generators.Default;
 public class DynamicClientManagementResponseGenerator : IDynamicClientManagementResponseGenerator
 {
     private const string SharedSecretType = "SharedSecret";
+
     private static readonly HashSet<string> ProtectedMetadataNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "pairwise_subject_salt", "jwks", "jwks_uri", "software_statement",
-        "client_secret", "client_secret_expires_at"
+        "pairwise_subject_salt",
+        Constants.ClientMetadata.JsonWebKeySet,
+        Constants.ClientMetadata.JsonWebKeySetUri,
+        Constants.ClientMetadata.SoftwareStatement,
+        Constants.ClientMetadata.ClientSecret,
+        Constants.ClientMetadata.ClientSecretExpiresAt
     };
 
     private readonly IMapClientMetadataDocumentToClient _metadataMapper;
@@ -66,13 +71,13 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
 
     }
 
-    public Task<ClientResponseDTO> GenerateRegisterResponseAsync(DynamicClientManagementClientResult registrationClientResult, CancellationToken cancellationToken = default)
+    public Task<ClientRegistrationResponseDTO> GenerateRegisterResponseAsync(DynamicClientManagementClientResult registrationClientResult, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
     
         var metadata = _metadataMapper.Map(registrationClientResult.Client);
         var keySetUri = string.IsNullOrWhiteSpace(metadata.JsonWebKeySetUri) ? null : metadata.JsonWebKeySetUri;
-        return Task.FromResult(new ClientResponseDTO(metadata)
+        return Task.FromResult(new ClientRegistrationResponseDTO(metadata)
         {
             ClientId = registrationClientResult.Client.ClientId,
             ClientSecret = registrationClientResult.ClientSecret,
@@ -93,6 +98,10 @@ public class DynamicClientManagementResponseGenerator : IDynamicClientManagement
                 .ToDictionary(property => property.Key, property => property.Value, StringComparer.Ordinal)
         });
     }
+
+    /// <inheritdoc />
+    public Task<ClientReadResponseDTO> GenerateUpdateResponseAsync(Client client, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException();
 
     private static string[] GetRegisteredResponseTypes(Client client)
     {

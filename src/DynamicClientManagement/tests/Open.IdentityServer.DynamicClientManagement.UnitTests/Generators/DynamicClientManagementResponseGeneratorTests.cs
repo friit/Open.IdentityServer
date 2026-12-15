@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using AwesomeAssertions;
 using Open.IdentityServer.DynamicClientManagement.Generators;
 using Open.IdentityServer.DynamicClientManagement.Generators.Default;
-using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Results;
 using Open.IdentityServer.Models;
 using Xunit;
@@ -53,8 +52,7 @@ public class DynamicClientManagementResponseGeneratorTests
                 ClientId = "test-client",
                 Properties = new Dictionary<string, string>()
             },
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            OriginalRequestDto = new RegisterRequestDTO()
+            ClientIdIssuedAt = DateTimeOffset.UtcNow
         };
 
         using var cancellationTokenSource = new CancellationTokenSource();
@@ -78,11 +76,7 @@ public class DynamicClientManagementResponseGeneratorTests
                 Enabled = false,
                 Properties = new Dictionary<string, string>()
             },
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            OriginalRequestDto = new RegisterRequestDTO
-            {
-                Enabled = true
-            }
+            ClientIdIssuedAt = DateTimeOffset.UtcNow
         };
 
         var response = await _subject.GenerateRegisterResponseAsync(
@@ -114,12 +108,7 @@ public class DynamicClientManagementResponseGeneratorTests
             ClientSecret = "test-secret",
             ClientSecretExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
             RegistrationAccessToken = "access-token",
-            RegistrationClientUri = "https://example.com/register",
-            OriginalRequestDto = new RegisterRequestDTO
-            {
-                TokenEndpointAuthMethod = "client_secret_basic",
-                ResponseTypes = new[] { "code" }
-            },
+            RegistrationClientUri = "https://example.com/register"
         };
 
         var response = await _subject.GenerateRegisterResponseAsync(
@@ -168,8 +157,7 @@ public class DynamicClientManagementResponseGeneratorTests
                 }
             },
             ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            ClientSecretExpiresAt = DateTimeOffset.UtcNow.AddDays(30),
-            OriginalRequestDto = new RegisterRequestDTO()
+            ClientSecretExpiresAt = DateTimeOffset.UtcNow.AddDays(30)
         };
 
         var response = await _subject.GenerateRegisterResponseAsync(
@@ -214,8 +202,7 @@ public class DynamicClientManagementResponseGeneratorTests
                     ["dynamic_client:metadata:custom_metadata"] = JsonSerializer.Serialize("custom-value")
                 }
             },
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            OriginalRequestDto = new RegisterRequestDTO()
+            ClientIdIssuedAt = DateTimeOffset.UtcNow
         };
 
         var response = await _subject.GenerateRegisterResponseAsync(
@@ -242,8 +229,7 @@ public class DynamicClientManagementResponseGeneratorTests
                     ["dynamic_client:metadata:custom_metadata"] = JsonSerializer.Serialize("custom-value")
                 }
             },
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            OriginalRequestDto = new RegisterRequestDTO()
+            ClientIdIssuedAt = DateTimeOffset.UtcNow
         };
 
         var response = await _subject.GenerateRegisterResponseAsync(
@@ -272,8 +258,7 @@ public class DynamicClientManagementResponseGeneratorTests
                     ["dynamic_client:metadata:vendor_object"] = JsonSerializer.Serialize(new { mode = "strict" })
                 }
             },
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            OriginalRequestDto = new RegisterRequestDTO()
+            ClientIdIssuedAt = DateTimeOffset.UtcNow
         };
 
         var response = await _subject.GenerateRegisterResponseAsync(
@@ -304,8 +289,7 @@ public class DynamicClientManagementResponseGeneratorTests
                     ["dynamic_client:metadata:foo"] = "bar"
                 }
             },
-            ClientIdIssuedAt = DateTimeOffset.UtcNow,
-            OriginalRequestDto = new RegisterRequestDTO()
+            ClientIdIssuedAt = DateTimeOffset.UtcNow
         };
 
         var act = async () => await _subject.GenerateRegisterResponseAsync(

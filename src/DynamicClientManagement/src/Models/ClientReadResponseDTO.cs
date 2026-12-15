@@ -31,20 +31,20 @@ public record ClientReadResponseDTO : ClientMetadataDocument
     public long? ClientIdIssuedAt { get; init; }
 
     /// <summary>A newly issued client secret, when the read operation rotates the credential.</summary>
-    [JsonPropertyName("client_secret")]
+    [JsonPropertyName(Constants.ClientMetadata.ClientSecret)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ClientSecret { get; init; }
 
     /// <summary>The shared secret expiration time, or zero if the secret does not expire.</summary>
-    [JsonPropertyName("client_secret_expires_at")]
+    [JsonPropertyName(Constants.ClientMetadata.ClientSecretExpiresAt)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? ClientSecretExpiresAt { get; init; }
 
     /// <summary>The access token used to manage the client registration.</summary>
-    [JsonPropertyName("registration_access_token")]
+    [JsonPropertyName(Constants.ClientMetadata.RegistrationAccessToken)]
     public string? RegistrationAccessToken { get; init; }
 
     /// <summary>The URI where the client can retrieve its registration information.</summary>
-    [JsonPropertyName("registration_client_uri")]
+    [JsonPropertyName(Constants.ClientMetadata.RegistrationClientUri)]
     public string? RegistrationClientUri { get; init; }
 }

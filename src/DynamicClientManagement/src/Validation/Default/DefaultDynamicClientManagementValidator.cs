@@ -82,6 +82,7 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
         return validationResult;
     }
 
+    /// <inheritdoc />
     public async Task<bool> ValidateTokenAsync(
         string clientId, string token, CancellationToken cancellationToken = default)
     {
@@ -137,7 +138,7 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
             return;
         }
 
-        if (tokenEndpointAuthMethod == "none" && grantTypes.Contains(GrantType.ClientCredentials))
+        if (tokenEndpointAuthMethod == Constants.TokenEndpointAuthMethod.None && grantTypes.Contains(GrantType.ClientCredentials))
         {
             validationResult.AddError(new InvalidGrantTypesError("client_credentials requires client authentication."));
         }
@@ -187,7 +188,7 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
         {
             validationResult.AddError(requestDto.JsonWebKeySet is not null
                 ? new JsonWebKeySetDisallowedError()
-                : new UnsupportedMetadataFieldError("jwks_uri"));
+                : new UnsupportedMetadataFieldError(Constants.ClientMetadata.JsonWebKeySetUri));
             return;
         }
         
@@ -367,11 +368,11 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
             ("allowed_cors_origins", request.AllowedCorsOrigins is not null),
             ("allow_access_tokens_via_browser", request.AllowAccessTokensViaBrowser is not null),
             ("client_id", false),
-            ("client_secret", false),
+            (Constants.ClientMetadata.ClientSecret, false),
             ("client_id_issued_at", false),
-            ("client_secret_expires_at", false),
-            ("registration_access_token", false),
-            ("registration_client_uri", false),
+            (Constants.ClientMetadata.ClientSecretExpiresAt, false),
+            (Constants.ClientMetadata.RegistrationAccessToken, false),
+            (Constants.ClientMetadata.RegistrationClientUri, false),
             ("dcm_token_hash", false),
         };
         var extensionFields = new HashSet<string>(
@@ -391,7 +392,7 @@ public class DefaultDynamicClientManagementValidator : IDynamicClientManagementV
         RegistrationRequestValidationResult validationResult,
         CancellationToken cancellationToken)
     {
-        if (_options.Value.RequireValidSoftwareStatement && parseResult.SoftwareStatement is null)
+        if (_options.Value.RequireSoftwareStatement && parseResult.SoftwareStatement is null)
         {
             validationResult.AddError(new SoftwareStatementRequiredError());
             return;

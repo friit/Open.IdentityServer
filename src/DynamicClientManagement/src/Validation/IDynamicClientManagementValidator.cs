@@ -23,5 +23,15 @@ public interface IDynamicClientManagementValidator
         CancellationToken cancellationToken = default
     );
 
+    /// <summary>
+    /// Validates a registration access token for the specified client identifier.
+    /// </summary>
+    /// <param name="client_id">The client identifier the token must be associated with.</param>
+    /// <param name="token">The raw bearer token, without the <c>Bearer</c> prefix.</param>
+    /// <param name="cancellationToken">A token that can be used to cancel the operation.</param>
+    /// <returns>
+    /// <see langword="true"/> if the token matches the client identifier and has neither expired nor been revoked.
+    /// Otherwise, <see langword="false"/>.
+    /// </returns>
     Task<bool> ValidateTokenAsync(string client_id, string token, CancellationToken cancellationToken = default);
 }

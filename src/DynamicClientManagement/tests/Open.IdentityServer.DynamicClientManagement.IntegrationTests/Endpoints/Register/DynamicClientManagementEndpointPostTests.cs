@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Models;
+using Open.IdentityServer.DynamicClientManagement.Services;
 using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.Models;
 
@@ -138,6 +139,42 @@ public class DynamicClientManagementEndpointPostTests(WebApplicationFactory<Prog
     }
 
     [Theory]
+    [InlineData("client_secret_basic")]
+    [InlineData("client_secret_post")]
+    public async Task Post_uses_the_configured_client_secret_generator(string tokenEndpointAuthMethod)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var generator = new TestClientSecretGenerator();
+        using var host = Factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IDynamicClientManagementSecretGenerator>(generator)));
+        using var client = CreateClient(host);
+
+        using var response = await client.PostAsJsonAsync("connect/register", new RegisterRequestDTO
+        {
+            GrantTypes = ["client_credentials"],
+            TokenEndpointAuthMethod = tokenEndpointAuthMethod
+        }, cancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var registration = await response.Content.ReadFromJsonAsync<ClientRegistrationResponseDTO>(cancellationToken);
+        registration.Should().NotBeNull();
+        registration!.ClientSecret.Should().Be(TestClientSecretGenerator.Secret);
+
+        using var scope = host.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IDynamicClientManagementStore>();
+        var storedClient = await store.FindClientByIdAsync(registration.ClientId);
+        var expectedHash = Convert.ToBase64String(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(TestClientSecretGenerator.Secret)));
+        storedClient.ClientSecrets.Should().ContainSingle().Which.Value.Should().Be(expectedHash);
+    }
+
+    private sealed class TestClientSecretGenerator : IDynamicClientManagementSecretGenerator
+    {
+        public const string Secret = "generated-in-the-test";
+
+        public string GenerateSharedSecret() => Secret;
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData(30)]
     public async Task Post_stores_registration_access_token_with_the_configured_lifetime(int? lifetimeInDays)
@@ -160,7 +197,7 @@ public class DynamicClientManagementEndpointPostTests(WebApplicationFactory<Prog
         }, cancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.Created);
-        var registration = await response.Content.ReadFromJsonAsync<ClientResponseDTO>(cancellationToken);
+        var registration = await response.Content.ReadFromJsonAsync<ClientRegistrationResponseDTO>(cancellationToken);
         registration.Should().NotBeNull();
         var bearerToken = registration!.RegistrationAccessToken;
         bearerToken.Should().NotBeNullOrWhiteSpace();
@@ -186,7 +223,7 @@ public class DynamicClientManagementEndpointPostTests(WebApplicationFactory<Prog
             builder.ConfigureServices(services =>
                 services.PostConfigure<DynamicClientManagementOptions>(options =>
                 {
-                    options.RequireValidSoftwareStatement = true;
+                    options.RequireSoftwareStatement = true;
                     options.SoftwareStatementSignatureValidationOptions.IssuerSigningKeys[issuer] =
                         [validationKey];
                 })));

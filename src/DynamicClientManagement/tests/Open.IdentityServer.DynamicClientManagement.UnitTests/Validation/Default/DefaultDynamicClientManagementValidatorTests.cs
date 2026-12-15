@@ -400,7 +400,7 @@ public class DefaultDynamicClientManagementValidatorTests
     [Trait("Category", Category)]
     public async Task validate_when_software_statement_is_required_but_missing_should_return_failure()
     {
-        _options.RequireValidSoftwareStatement = true;
+        _options.RequireSoftwareStatement = true;
         var registerRequest = CreateRegisterRequest();
 
         var result = await _subject.ValidateRegisterRequestAsync(CreateParseResult(registerRequest), CancellationToken.None);
@@ -428,7 +428,7 @@ public class DefaultDynamicClientManagementValidatorTests
     [Trait("Category", Category)]
     public async Task validate_when_signed_software_statement_is_required_should_call_signature_validator()
     {
-        _options.RequireValidSoftwareStatement = true;
+        _options.RequireSoftwareStatement = true;
         var token = new JwtSecurityToken();
         var registerRequest = CreateRegisterRequest();
         var parseResult = CreateParseResult(registerRequest, token);
@@ -447,7 +447,7 @@ public class DefaultDynamicClientManagementValidatorTests
     [Trait("Category", Category)]
     public async Task validate_when_software_statement_is_not_required_but_present_should_call_signature_validator()
     {
-        _options.RequireValidSoftwareStatement = false;
+        _options.RequireSoftwareStatement = false;
         var token = new JwtSecurityToken();
         
         Mock.Get(_softwareStatementValidator)
@@ -472,7 +472,7 @@ public class DefaultDynamicClientManagementValidatorTests
     [Trait("Category", Category)]
     public async Task validate_when_software_statement_signature_validation_fails_should_return_failure()
     {
-        _options.RequireValidSoftwareStatement = true;
+        _options.RequireSoftwareStatement = true;
         var token = new JwtSecurityToken();
         var parseResult = CreateParseResult(new RegisterRequestDTO
         {
@@ -493,7 +493,7 @@ public class DefaultDynamicClientManagementValidatorTests
     [Fact]
     public async Task validate_when_software_statement_is_missing_issuer_should_return_failure()
     {
-        _options.RequireValidSoftwareStatement = true;
+        _options.RequireSoftwareStatement = true;
         var token = new JwtSecurityToken();
         Mock.Get(_softwareStatementValidator)
             .Setup(x => x.ValidateAsync(token, CancellationToken.None))

@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the software statement signature could not be verified.
+/// </summary>
 public sealed record SoftwareStatementInvalidSignatureError()
     : SoftwareStatementValidationError("Software Statement signature is invalid.");

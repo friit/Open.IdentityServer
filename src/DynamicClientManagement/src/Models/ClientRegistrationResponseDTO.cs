@@ -12,15 +12,15 @@ namespace Open.IdentityServer.DynamicClientManagement.Models;
 /// <summary>
 /// Client metadata and any credentials returned by dynamic client registration.
 /// </summary>
-public record ClientResponseDTO : ClientMetadataDocument
+public record ClientRegistrationResponseDTO : ClientMetadataDocument
 {
     /// <summary>Creates a registration response.</summary>
-    public ClientResponseDTO()
+    public ClientRegistrationResponseDTO()
     {
     }
 
     /// <summary>Creates a registration response from mapped client metadata.</summary>
-    public ClientResponseDTO(ClientMetadataDocument metadata) : base(metadata)
+    public ClientRegistrationResponseDTO(ClientMetadataDocument metadata) : base(metadata)
     {
     }
 
@@ -34,7 +34,7 @@ public record ClientResponseDTO : ClientMetadataDocument
     /// <summary>
     /// The client secret issued during registration, if applicable.
     /// </summary>
-    [JsonPropertyName("client_secret")]
+    [JsonPropertyName(Constants.ClientMetadata.ClientSecret)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ClientSecret { get; init; }
 
@@ -48,12 +48,12 @@ public record ClientResponseDTO : ClientMetadataDocument
     /// <summary>
     /// The client secret expiration time, or zero if the secret does not expire.
     /// </summary>
-    [JsonPropertyName("client_secret_expires_at")]
+    [JsonPropertyName(Constants.ClientMetadata.ClientSecretExpiresAt)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? ClientSecretExpiresAt { get; init; }
 
     /// <inheritdoc />
-    [JsonPropertyName("jwks_uri")]
+    [JsonPropertyName(Constants.ClientMetadata.JsonWebKeySetUri)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public override string? JsonWebKeySetUri
     {
@@ -62,7 +62,7 @@ public record ClientResponseDTO : ClientMetadataDocument
     }
 
     /// <inheritdoc />
-    [JsonPropertyName("jwks")]
+    [JsonPropertyName(Constants.ClientMetadata.JsonWebKeySet)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public override JsonElement? JsonWebKeySet
     {
@@ -73,17 +73,17 @@ public record ClientResponseDTO : ClientMetadataDocument
     /// <summary>
     /// The access token issued to manage the client registration.
     /// </summary>
-    [JsonPropertyName("registration_access_token")]
+    [JsonPropertyName(Constants.ClientMetadata.RegistrationAccessToken)]
     public string? RegistrationAccessToken { get; init; }
 
     /// <summary>
     /// The URI where the client can retrieve its registration information.
     /// </summary>
-    [JsonPropertyName("registration_client_uri")]
+    [JsonPropertyName(Constants.ClientMetadata.RegistrationClientUri)]
     public string? RegistrationClientUri { get; init; }
 
     /// <summary>The original software statement used to register the client.</summary>
-    [JsonPropertyName("software_statement")]
+    [JsonPropertyName(Constants.ClientMetadata.SoftwareStatement)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public override string? SoftwareStatement { get; set; }
 

@@ -7,9 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser.Models;
@@ -30,14 +28,11 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
         System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti,
     ];
 
-    private readonly IOptions<DynamicClientManagementOptions> _options;
     private readonly ISoftwareStatementValidator _softwareStatementValidator;
     private readonly ILogger<IDynamicClientManagementRequestParser> _logger;
     public DefaultDynamicClientManagementRequestParser(
-        IOptions<DynamicClientManagementOptions> options,
         ILogger<IDynamicClientManagementRequestParser> logger)
     {
-        _options = options;
         _logger = logger;
     }
     
@@ -48,16 +43,20 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
         return new GetRequestParseResult()
         {
             ClientId = client_id,
-            Token = GetBearerToken(context)
+            DCMToken = GetBearerToken(context)
         };
        
     }
     
     /// <inheritdoc />
-    public Task<string?> ParseDeleteRequestAsync(HttpContext context, string clientId, CancellationToken cancellationToken)
+    public Task<DeleteRequestParseResult> ParseDeleteRequestAsync(HttpContext context, string clientId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(GetBearerToken(context));
+        return Task.FromResult(new DeleteRequestParseResult
+        {
+            ClientId = clientId,
+            DCMToken = GetBearerToken(context)
+        });
     }
 
     private static string? GetBearerToken(HttpContext context)
@@ -105,8 +104,7 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
         {
             requestJson = await JsonSerializer.DeserializeAsync<JsonObject>(
                 body,
-                _options.Value.ParserJsonSerializerOptions,
-                cancellationToken
+                cancellationToken: cancellationToken
             );
         }
         catch (Exception exception) when (exception is JsonException or ArgumentNullException)
@@ -198,7 +196,7 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
 
     private static string? GetSoftwareStatement(JsonObject requestJson)
     {
-        if (!requestJson.TryGetPropertyValue("software_statement", out var softwareStatement))
+        if (!requestJson.TryGetPropertyValue(Constants.ClientMetadata.SoftwareStatement, out var softwareStatement))
         {
             return null;
         }
@@ -223,7 +221,7 @@ public class DefaultDynamicClientManagementRequestParser : IDynamicClientManagem
     {
         try
         {
-            return requestJson.Deserialize<RegisterRequestDTO>(_options.Value.ParserJsonSerializerOptions)
+            return requestJson.Deserialize<RegisterRequestDTO>()
                    ?? throw new DynamicClientManagementParseException(
                        Constants.RegisterErrors.InvalidRequest,
                        "Request body must contain a JSON object.");

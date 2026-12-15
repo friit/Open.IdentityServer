@@ -62,7 +62,8 @@ public static class IServiceCollectionExtensions
         serviceCollection.TryAddSingleton<IDynamicClientManagementTokenStore, InMemoryDynamicClientManagementTokenStore>();
         serviceCollection.TryAddSingleton<IMapClientMetadataDocumentToClient, DefaultClientMetadataMapper>();
 
-        serviceCollection.TryAddSingleton<IRegistrationAccessTokenFactory, DefaultRegistrationAccessTokenFactory>();
+        serviceCollection.TryAddSingleton<IDynamicClientManagementTokenFactory, DefaultDynamicClientManagementTokenFactory>();
+        serviceCollection.TryAddSingleton<IDynamicClientManagementSecretGenerator, DefaultClientSecretGenerator>();
         serviceCollection.TryAddScoped<IDynamicClientManagementRequestParser, DefaultDynamicClientManagementRequestParser>();
         serviceCollection.TryAddScoped<IDynamicClientManagementValidator, DefaultDynamicClientManagementValidator>();
         serviceCollection.TryAddScoped<IDynamicClientManagementService, DynamicClientManagementService>();

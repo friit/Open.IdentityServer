@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Http;
 using Moq;
+using Open.IdentityServer.DynamicClientManagement.Parser.Models;
 using Xunit;
 
 namespace Open.IdentityServer.DynamicClientManagement.UnitTests.Endpoints.Register;
@@ -53,7 +54,7 @@ public class DynamicClientManagementEndpointDeleteTests() : DynamicClientManagem
     {
         Mock.Get(Parser)
             .Setup(parser => parser.ParseDeleteRequestAsync(Context, ClientId, Context.RequestAborted))
-            .ReturnsAsync(token);
+            .ReturnsAsync(new DeleteRequestParseResult { ClientId = ClientId, DCMToken = token });
 
         await Endpoint.ProcessDeleteAsync(Context, ClientId);
 
@@ -61,31 +62,15 @@ public class DynamicClientManagementEndpointDeleteTests() : DynamicClientManagem
         Context.Response.Headers.WWWAuthenticate.ToString().Should().Be("Bearer");
         Context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
         Context.Response.Body.Length.Should().Be(0);
-        Mock.Get(Validator).VerifyNoOtherCalls();
-        Mock.Get(Service).VerifyNoOtherCalls();
-    }
-
-    [Fact]
-    public async Task process_when_DELETE_token_is_invalid_should_not_call_the_service()
-    {
-        SetupDeleteToken(isValid: false);
-
-        await Endpoint.ProcessDeleteAsync(Context, ClientId);
-
-        Context.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
-        Context.Response.Headers.WWWAuthenticate.ToString().Should().Be(InvalidTokenChallenge);
-        ExpectNoCacheJsonResponse(Context);
-        var response = await ReadResponseJsonAsync(Context);
-        response.GetProperty("error").GetString().Should().Be("invalid_token");
         Mock.Get(Service).VerifyNoOtherCalls();
     }
 
     [Theory]
     [InlineData(true, StatusCodes.Status204NoContent)]
     [InlineData(false, StatusCodes.Status401Unauthorized)]
-    public async Task process_when_DELETE_is_authenticated_should_use_the_service_result(bool deleted, int expectedStatusCode)
+    public async Task process_when_DELETE_has_a_token_should_use_the_service_result(bool deleted, int expectedStatusCode)
     {
-        SetupDeleteToken(isValid: true);
+        SetupDeleteToken();
         Mock.Get(Service)
             .Setup(service => service.DeleteAsync(ClientId, AccessToken, Context.RequestAborted))
             .ReturnsAsync(deleted);
@@ -103,13 +88,16 @@ public class DynamicClientManagementEndpointDeleteTests() : DynamicClientManagem
         else
         {
             Context.Response.Headers.WWWAuthenticate.ToString().Should().Be(InvalidTokenChallenge);
+            ExpectNoCacheJsonResponse(Context);
+            var response = await ReadResponseJsonAsync(Context);
+            response.GetProperty("error").GetString().Should().Be("invalid_token");
         }
     }
 
     [Fact]
     public async Task process_when_DELETE_service_throws_should_return_server_error()
     {
-        SetupDeleteToken(isValid: true);
+        SetupDeleteToken();
         Mock.Get(Service)
             .Setup(service => service.DeleteAsync(ClientId, AccessToken, Context.RequestAborted))
             .ThrowsAsync(new InvalidOperationException("Deletion failed."));
@@ -123,13 +111,10 @@ public class DynamicClientManagementEndpointDeleteTests() : DynamicClientManagem
         response.GetProperty("error_description").GetString().Should().Be("An error occurred processing the request.");
     }
 
-    private void SetupDeleteToken(bool isValid)
+    private void SetupDeleteToken()
     {
         Mock.Get(Parser)
             .Setup(parser => parser.ParseDeleteRequestAsync(Context, ClientId, Context.RequestAborted))
-            .ReturnsAsync(AccessToken);
-        Mock.Get(Validator)
-            .Setup(validator => validator.ValidateTokenAsync(ClientId, AccessToken, Context.RequestAborted))
-            .ReturnsAsync(isValid);
+            .ReturnsAsync(new DeleteRequestParseResult { ClientId = ClientId, DCMToken = AccessToken });
     }
 }

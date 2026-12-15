@@ -230,7 +230,7 @@ public class DynamicClientManagementEndpointGetTests(WebApplicationFactory<Progr
                 options.RegistrationAccessTokenRotation.Lifetime = lifetime;
             })));
 
-    private static async Task<(ClientResponseDTO Registration, string BearerToken, DynamicClientManagementToken Record)>
+    private static async Task<(ClientRegistrationResponseDTO Registration, string BearerToken, DynamicClientManagementToken Record)>
         RegisterWithTokenAsync(
             IServiceProvider services, HttpClient client, TimeSpan age, TimeSpan? lifetime,
             CancellationToken cancellationToken)
@@ -240,10 +240,11 @@ public class DynamicClientManagementEndpointGetTests(WebApplicationFactory<Progr
             RedirectUris = ["https://client.example/callback"]
         }, cancellationToken);
         registrationResponse.StatusCode.Should().Be(HttpStatusCode.Created);
-        var registration = (await registrationResponse.Content.ReadFromJsonAsync<ClientResponseDTO>(cancellationToken))!;
+        var registration = (await registrationResponse.Content.ReadFromJsonAsync<ClientRegistrationResponseDTO>(cancellationToken))!;
 
-        var (bearerToken, token) = services.GetRequiredService<IRegistrationAccessTokenFactory>()
+        var tokenCreation = services.GetRequiredService<IDynamicClientManagementTokenFactory>()
             .Create(registration.ClientId);
+        var token = tokenCreation.Record;
         var createdAt = token.CreatedAt - age;
         var record = new DynamicClientManagementToken
         {
@@ -253,6 +254,6 @@ public class DynamicClientManagementEndpointGetTests(WebApplicationFactory<Progr
             ExpiresAt = lifetime is { } duration ? createdAt.Add(duration) : null
         };
         await services.GetRequiredService<IDynamicClientManagementTokenStore>().StoreAsync(record, cancellationToken);
-        return (registration, bearerToken, record);
+        return (registration, tokenCreation.BearerToken, record);
     }
 }

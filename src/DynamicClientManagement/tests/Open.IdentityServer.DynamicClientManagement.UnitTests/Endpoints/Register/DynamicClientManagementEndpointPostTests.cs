@@ -15,7 +15,6 @@ using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser.Models;
 using Open.IdentityServer.DynamicClientManagement.Services.Results;
-using Open.IdentityServer.DynamicClientManagement.Validation.Models;
 using Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 using Open.IdentityServer.Models;
 using Xunit;
@@ -61,7 +60,7 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
             parser => parser.ParseRegisterRequestAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
         Mock.Get(Service).Verify(
-            service => service.RegisterAsync(It.IsAny<RegisterRequestDTO>(), It.IsAny<CancellationToken>()),
+            service => service.RegisterAsync(It.IsAny<RegistrationRequestParseResult>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -98,7 +97,7 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
     }
 
     [Fact]
-    public async Task process_when_validation_throws_dcr_exception_should_return_400_with_error()
+    public async Task process_when_registration_is_rejected_should_return_400_with_validation_errors()
     {
         var registerRequest = new RegisterRequestDTO();
         var parseResult = CreateParseResult(registerRequest);
@@ -109,32 +108,10 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
                 Context.RequestAborted)
             ).ReturnsAsync(parseResult);
 
-        var exception = new DynamicClientTestException();
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ThrowsAsync(exception);
-
-        await Endpoint.ProcessRegistrationAsync(Context);
-
-        await ExpectErrorResponse(Context, exception);
-    }
-
-    [Fact]
-    public async Task process_when_validation_fails_should_return_400_with_validation_errors()
-    {
-        var registerRequest = new RegisterRequestDTO();
-        var parseResult = CreateParseResult(registerRequest);
-        Mock.Get(Parser)
-            .Setup(x => x.ParseRegisterRequestAsync(
-                Context.Request.Body,
-                "application/json",
-                Context.RequestAborted)
-            ).ReturnsAsync(parseResult);
-
-        var validationResult = new RegistrationRequestValidationResult(registerRequest, new GrantTypesRequiredError());
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ReturnsAsync(validationResult);
+        var error = new GrantTypesRequiredError();
+        Mock.Get(Service)
+            .Setup(x => x.RegisterAsync(parseResult, Context.RequestAborted))
+            .ThrowsAsync(new InvalidDynamicClientManagementRequestException(error.Error, error.ErrorDescription));
 
         await Endpoint.ProcessRegistrationAsync(Context);
 
@@ -142,16 +119,10 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
         ExpectNoCacheJsonResponse(Context);
 
         var response = await ReadResponseJsonAsync(Context);
-        response.GetProperty("error").GetString().Should().Be(validationResult.Errors[0].Error);
+        response.GetProperty("error").GetString().Should().Be(error.Error);
         response.GetProperty("error_description").GetString()
             .Should()
-            .Be(validationResult.Errors[0].ErrorDescription);
-        Mock.Get(Service)
-            .Verify(
-                x => x.RegisterAsync(
-                    It.IsAny<RegisterRequestDTO>(),
-                    It.IsAny<CancellationToken>()),
-                Times.Never);
+            .Be(error.ErrorDescription);
         Mock.Get(ResponseGenerator)
             .Verify(
                 x => x.GenerateRegisterResponseAsync(
@@ -172,12 +143,8 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
                 Context.RequestAborted)
             ).ReturnsAsync(parseResult);
 
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ReturnsAsync(new RegistrationRequestValidationResult(registerRequest));
-
         Mock.Get(Service)
-            .Setup(x => x.RegisterAsync(registerRequest, Context.RequestAborted))
+            .Setup(x => x.RegisterAsync(parseResult, Context.RequestAborted))
             .ThrowsAsync(new Exception());
 
         await Endpoint.ProcessRegistrationAsync(Context);
@@ -197,13 +164,9 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
                 Context.RequestAborted)
             ).ReturnsAsync(parseResult);
 
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ReturnsAsync(new RegistrationRequestValidationResult(registerRequest));
-
         var exception = new DynamicClientTestException();
         Mock.Get(Service)
-            .Setup(x => x.RegisterAsync(registerRequest, Context.RequestAborted))
+            .Setup(x => x.RegisterAsync(parseResult, Context.RequestAborted))
             .ThrowsAsync(exception);
 
         await Endpoint.ProcessRegistrationAsync(Context);
@@ -223,10 +186,6 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
                 Context.RequestAborted)
             ).ReturnsAsync(parseResult);
 
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ReturnsAsync(new RegistrationRequestValidationResult(registerRequest));
-
         var result = new DynamicClientManagementClientResult
         {
             Client = new Client(),
@@ -236,7 +195,7 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
             RegistrationClientUri = "uri"
         };
         Mock.Get(Service)
-            .Setup(x => x.RegisterAsync(registerRequest, Context.RequestAborted))
+            .Setup(x => x.RegisterAsync(parseResult, Context.RequestAborted))
             .ReturnsAsync(result);
 
         Mock.Get(ResponseGenerator)
@@ -260,10 +219,6 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
                 Context.RequestAborted)
             ).ReturnsAsync(parseResult);
 
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ReturnsAsync(new RegistrationRequestValidationResult(registerRequest));
-
         var result = new DynamicClientManagementClientResult
         {
             Client = new Client(),
@@ -273,7 +228,7 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
             RegistrationClientUri = "uri"
         };
         Mock.Get(Service)
-            .Setup(x => x.RegisterAsync(registerRequest, Context.RequestAborted))
+            .Setup(x => x.RegisterAsync(parseResult, Context.RequestAborted))
             .ReturnsAsync(result);
 
         var exception = new DynamicClientTestException();
@@ -298,10 +253,6 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
                 Context.RequestAborted)
             ).ReturnsAsync(parseResult);
 
-        Mock.Get(Validator)
-            .Setup(x => x.ValidateRegisterRequestAsync(parseResult, Context.RequestAborted))
-            .ReturnsAsync(new RegistrationRequestValidationResult(registerRequest));
-
         var result = new DynamicClientManagementClientResult()
         {
             Client = new Client(),
@@ -311,10 +262,10 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
             RegistrationClientUri = "uri"
         };
         Mock.Get(Service)
-            .Setup(x => x.RegisterAsync(registerRequest, Context.RequestAborted))
+            .Setup(x => x.RegisterAsync(parseResult, Context.RequestAborted))
             .ReturnsAsync(result);
 
-        var registerResponse = new ClientResponseDTO()
+        var registerResponse = new ClientRegistrationResponseDTO()
         {
             ClientId = "client_id",
             ClientSecret = "client_secret",
@@ -343,7 +294,7 @@ public class DynamicClientManagementEndpointPostTests() : DynamicClientManagemen
         Context.Response.StatusCode.Should().Be((int)HttpStatusCode.Created);
         ExpectNoCacheJsonResponse(Context);
 
-        var response = await ReadResponseJsonAsync<ClientResponseDTO>(Context);
+        var response = await ReadResponseJsonAsync<ClientRegistrationResponseDTO>(Context);
         response.Should().BeEquivalentTo(
             registerResponse,
             options => options.Excluding(x => x.AdditionalData).Excluding(x => x.AdditionalMetadata));

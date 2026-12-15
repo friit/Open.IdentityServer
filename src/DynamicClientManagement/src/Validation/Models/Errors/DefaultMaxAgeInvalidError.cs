@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that <c>default_max_age</c> is negative.
+/// </summary>
 public sealed record DefaultMaxAgeInvalidError()
     : ClientMetadataValidationError("default_max_age must be a non-negative integer.");

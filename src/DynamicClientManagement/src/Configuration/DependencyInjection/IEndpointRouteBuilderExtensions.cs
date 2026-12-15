@@ -30,15 +30,12 @@ public static class IEndpointRouteBuilderExtensions
             .WithName("DynamicClientManagementGet")
             .WithDisplayName("Dynamic Client Management Get");
 
-        if (options.Value.EnableClientDeletion)
-        {
-            builder.MapDelete(
-                    managementPath,
-                    (DynamicClientManagementEndpoint endpoint, HttpContext context, string clientId) =>
-                        endpoint.ProcessDeleteAsync(context, clientId))
-                .WithName("DynamicClientManagementDelete")
-                .WithDisplayName("Dynamic Client Management Delete");
-        }
+        builder.MapDelete(
+                managementPath,
+                (DynamicClientManagementEndpoint endpoint, HttpContext context, string clientId) =>
+                    endpoint.ProcessDeleteAsync(context, clientId))
+            .WithName("DynamicClientManagementDelete")
+            .WithDisplayName("Dynamic Client Management Delete");
 
         
         builder.MapPost(

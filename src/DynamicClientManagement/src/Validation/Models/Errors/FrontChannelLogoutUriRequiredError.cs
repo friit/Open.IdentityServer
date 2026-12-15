@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that <c>frontchannel_logout_session_required</c> is enabled without a front-channel logout URI.
+/// </summary>
 public sealed record FrontChannelLogoutUriRequiredError()
     : ClientMetadataValidationError("frontchannel_logout_session_required requires front_channel_logout_uri to be provided.");

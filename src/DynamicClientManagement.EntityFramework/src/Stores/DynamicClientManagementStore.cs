@@ -22,8 +22,7 @@ public class DynamicClientManagementStore : ClientStore, IDynamicClientManagemen
         Logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
     
-
-
+    
     public async Task RegisterClientAsync(Client client, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -49,19 +48,11 @@ public class DynamicClientManagementStore : ClientStore, IDynamicClientManagemen
     public async Task<bool> DeleteClientAsync(string clientId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
-        var client = await Context.Clients.AsNoTracking()
-            .Where(candidate => candidate.ClientId == clientId)
-            .Select(candidate => new { candidate.Id, candidate.ClientId })
-            .SingleOrDefaultAsync(cancellationToken);
 
-        // A database collation can match identifiers that the token store treats as different clients.
-        if (client is null || !string.Equals(client.ClientId, clientId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var deleted = await Context.Clients.Where(candidate => candidate.Id == client.Id && candidate.ClientId == clientId)
+        var deleted = await Context.Clients.Where(c => c.ClientId == clientId)
             .ExecuteDeleteAsync(cancellationToken);
+        
+        Logger.LogInformation("Deleted {DeletedCount} client(s) with ClientId {ClientId}.", deleted, clientId);
         return deleted != 0;
     }
 }

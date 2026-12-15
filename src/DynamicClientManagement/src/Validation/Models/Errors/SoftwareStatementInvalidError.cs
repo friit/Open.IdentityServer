@@ -3,5 +3,9 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that software statement validation failed.
+/// </summary>
+/// <param name="Message">The reason the software statement was rejected.</param>
 public sealed record SoftwareStatementInvalidError(string Message)
     : SoftwareStatementValidationError($"Invalid Software Statement: {Message}");

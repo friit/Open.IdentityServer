@@ -3,5 +3,9 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the software statement issuer is absent from the configured issuer lists.
+/// </summary>
+/// <param name="Issuer">The unapproved issuer identifier from the software statement.</param>
 public sealed record SoftwareStatementUnapprovedIssuerError(string Issuer)
     : ValidationError(Constants.RegisterErrors.UnapprovedSoftwareStatement, "The software statement issuer is not approved.");

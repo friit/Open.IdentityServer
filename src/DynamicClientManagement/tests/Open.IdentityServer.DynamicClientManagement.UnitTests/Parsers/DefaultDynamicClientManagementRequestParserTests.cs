@@ -10,9 +10,7 @@ using System.Threading.Tasks;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Exceptions;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser;
@@ -26,7 +24,6 @@ public class DefaultDynamicClientManagementRequestParserTests
     private const string Category = "Default Dynamic Client Management Request Parser";
     
     private HttpContext _context;
-    private DynamicClientManagementOptions _options;
     private DefaultDynamicClientManagementRequestParser _subject;
     private RegisterRequestDTO requestDto;
     
@@ -277,11 +274,10 @@ public class DefaultDynamicClientManagementRequestParserTests
         };
         
         _context = new DefaultHttpContext();
-        _options = new DynamicClientManagementOptions();
         _context.Request.Method = "POST";
         _context.Request.ContentType = "application/json";
         
-        _subject = new DefaultDynamicClientManagementRequestParser(Options.Create(_options), new NullLogger<IDynamicClientManagementRequestParser>());
+        _subject = new DefaultDynamicClientManagementRequestParser(new NullLogger<IDynamicClientManagementRequestParser>());
     }
     
     private string CreateSoftwareStatement(RegisterRequestDTO requestDto)

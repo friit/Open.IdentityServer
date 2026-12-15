@@ -7,20 +7,47 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
+using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.Models;
 using Open.IdentityServer.DynamicClientManagement.Parser.Models;
+using Open.IdentityServer.DynamicClientManagement.Services;
+using Open.IdentityServer.DynamicClientManagement.Services.Default;
+using Open.IdentityServer.DynamicClientManagement.Services.Results;
+using Open.IdentityServer.DynamicClientManagement.Stores;
 using Open.IdentityServer.Models;
+using Open.IdentityServer.Storage.Services;
 using Xunit;
 
 namespace Open.IdentityServer.DynamicClientManagement.UnitTests.Endpoints.Register;
 
-public class DynamicClientManagementEndpointGetTests() : DynamicClientManagementEndpointTestBase(HttpMethods.Get)
+public class DynamicClientManagementEndpointGetTests : DynamicClientManagementEndpointTestBase
 {
     private const string RotationClientId = "rotation-client";
     private const string CurrentToken = "AQIDBA";
     private const string ReplacementToken = "BQYHCA";
     private static readonly string CurrentTokenHash = Convert.ToBase64String(SHA256.HashData(new byte[] { 1, 2, 3, 4 }));
+
+    private readonly IDynamicClientManagementStore _clientStore = Mock.Of<IDynamicClientManagementStore>();
+    private readonly IDynamicClientManagementTokenStore _tokenStore = Mock.Of<IDynamicClientManagementTokenStore>();
+    private readonly IDynamicClientManagementTokenFactory _tokenFactory = Mock.Of<IDynamicClientManagementTokenFactory>();
+    private readonly DynamicClientManagementOptions _options = new();
+
+    public DynamicClientManagementEndpointGetTests() : base(HttpMethods.Get)
+    {
+        Service = new DynamicClientManagementService(
+            _clientStore,
+            _tokenStore,
+            new DefaultClientMetadataMapper(),
+            Mock.Of<IHttpContextAccessor>(),
+            Options.Create(_options),
+            NullLogger<DynamicClientManagementService>.Instance,
+            Validator,
+            ResponseGenerator,
+            _tokenFactory);
+    }
 
     [Fact]
     public async Task process_when_GET_and_invalid_token_expect_401()
@@ -37,7 +64,7 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
 
         Context.Response.StatusCode.Should().Be(401);
         Context.Response.Headers.WWWAuthenticate.ToString().Should().Be("Bearer error=\"invalid_token\"");
-        Mock.Get(ClientStore).Verify(store => store.FindClientByIdAsync(It.IsAny<string>()), Times.Never);
+        Mock.Get(_clientStore).Verify(store => store.FindClientByIdAsync(It.IsAny<string>()), Times.Never);
         ExpectNoCacheJsonResponse(Context);
         var response = await ReadResponseJsonAsync(Context);
 
@@ -71,7 +98,7 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
     [Fact]
     public async Task process_when_GET_and_client_not_found_expect_401()
     {
-        Mock.Get(ClientStore)
+        Mock.Get(_clientStore)
             .Setup(x => x.FindClientByIdAsync("client_id"))
             .ReturnsAsync((Client?)null);
 
@@ -85,6 +112,8 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
         await Endpoint.ProcessGetAsync(Context, "client_id");
 
         Context.Response.StatusCode.Should().Be(401);
+        Mock.Get(_tokenStore).Verify(
+            store => store.RevokeAsync("client_id", CurrentTokenHash, Context.RequestAborted), Times.Once);
         Context.Response.Headers.WWWAuthenticate.ToString().Should().Be("Bearer error=\"invalid_token\"");
         ExpectNoCacheJsonResponse(Context);
         var response = await ReadResponseJsonAsync(Context);
@@ -107,7 +136,7 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
             ClientId = "client_id"
         };
 
-        Mock.Get(ClientStore)
+        Mock.Get(_clientStore)
             .Setup(x => x.FindClientByIdAsync("client_id"))
             .ReturnsAsync(client);
 
@@ -136,7 +165,7 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
             ClientName = "client_name"
         };
 
-        Mock.Get(ClientStore)
+        Mock.Get(_clientStore)
             .Setup(x => x.FindClientByIdAsync("client_id"))
             .ReturnsAsync(client);
 
@@ -198,7 +227,7 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
         ExpectNoCacheJsonResponse(Context);
         var response = await ReadResponseJsonAsync(Context);
         response.GetProperty("registration_access_token").GetString().Should().Be(ReplacementToken);
-        Mock.Get(TokenStore).Verify(
+        Mock.Get(_tokenStore).Verify(
             store => store.ReplaceAsync(RotationClientId, CurrentTokenHash, replacement, Context.RequestAborted), Times.Once);
     }
 
@@ -214,8 +243,8 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
         Context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         var response = await ReadResponseJsonAsync(Context);
         response.GetProperty("registration_access_token").GetString().Should().Be(CurrentToken);
-        Mock.Get(TokenFactory).VerifyNoOtherCalls();
-        Mock.Get(TokenStore).Verify(
+        Mock.Get(_tokenFactory).VerifyNoOtherCalls();
+        Mock.Get(_tokenStore).Verify(
             store => store.ReplaceAsync(RotationClientId, CurrentTokenHash, It.IsAny<DynamicClientManagementToken>(),
                 Context.RequestAborted), Times.Never);
     }
@@ -228,8 +257,8 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
         await Endpoint.ProcessGetAsync(Context, RotationClientId);
 
         await ExpectInvalidRotationTokenAsync();
-        Mock.Get(TokenFactory).VerifyNoOtherCalls();
-        Mock.Get(TokenStore).Verify(
+        Mock.Get(_tokenFactory).VerifyNoOtherCalls();
+        Mock.Get(_tokenStore).Verify(
             store => store.ReplaceAsync(RotationClientId, CurrentTokenHash, It.IsAny<DynamicClientManagementToken>(),
                 Context.RequestAborted), Times.Never);
     }
@@ -243,24 +272,24 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
         await Endpoint.ProcessGetAsync(Context, RotationClientId);
 
         await ExpectInvalidRotationTokenAsync();
-        Mock.Get(TokenStore).Verify(
+        Mock.Get(_tokenStore).Verify(
             store => store.ReplaceAsync(RotationClientId, CurrentTokenHash, replacement, Context.RequestAborted), Times.Once);
     }
 
     private void SetupReadWithStoredToken(TimeSpan age, bool enableRotation = true, DateTimeOffset? expiresAt = null)
     {
-        EndpointOptions.RegistrationAccessTokenRotation.EnableRotation = enableRotation;
-        EndpointOptions.RegistrationAccessTokenRotation.RotateAfter = TimeSpan.FromDays(1);
+        _options.RegistrationAccessTokenRotation.EnableRotation = enableRotation;
+        _options.RegistrationAccessTokenRotation.RotateAfter = TimeSpan.FromDays(1);
         SetupGetRequest(RotationClientId, CurrentToken);
         Mock.Get(Validator)
             .Setup(validator => validator.ValidateTokenAsync(RotationClientId, CurrentToken, Context.RequestAborted))
             .ReturnsAsync(true);
         var client = new Client { ClientId = RotationClientId };
-        Mock.Get(ClientStore).Setup(store => store.FindClientByIdAsync(RotationClientId)).ReturnsAsync(client);
+        Mock.Get(_clientStore).Setup(store => store.FindClientByIdAsync(RotationClientId)).ReturnsAsync(client);
         Mock.Get(ResponseGenerator)
             .Setup(generator => generator.GenerateGetResponseAsync(client, Context.RequestAborted))
             .ReturnsAsync(new ClientReadResponseDTO { ClientId = RotationClientId });
-        Mock.Get(TokenStore)
+        Mock.Get(_tokenStore)
             .Setup(store => store.FindAsync(RotationClientId, CurrentTokenHash, Context.RequestAborted))
             .ReturnsAsync(new DynamicClientManagementToken
             {
@@ -278,8 +307,9 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
             ClientId = RotationClientId,
             TokenHash = Convert.ToBase64String(SHA256.HashData(new byte[] { 5, 6, 7, 8 }))
         };
-        Mock.Get(TokenFactory).Setup(factory => factory.Create(RotationClientId)).Returns((ReplacementToken, replacement));
-        Mock.Get(TokenStore)
+        Mock.Get(_tokenFactory).Setup(factory => factory.Create(RotationClientId))
+            .Returns(new DynamicClientManagementTokenCreationResult(ReplacementToken, replacement));
+        Mock.Get(_tokenStore)
             .Setup(store => store.ReplaceAsync(RotationClientId, CurrentTokenHash, replacement, Context.RequestAborted))
             .ReturnsAsync(replaced);
         return replacement;
@@ -302,7 +332,7 @@ public class DynamicClientManagementEndpointGetTests() : DynamicClientManagement
             .ReturnsAsync(new GetRequestParseResult
             {
                 ClientId = clientId,
-                Token = token
+                DCMToken = token
             });
     }
 }

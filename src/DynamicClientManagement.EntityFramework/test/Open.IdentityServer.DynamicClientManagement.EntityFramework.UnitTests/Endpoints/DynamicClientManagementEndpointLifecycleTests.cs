@@ -15,7 +15,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Open.IdentityServer.DynamicClientManagement.Configuration;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.Configuration;
 using Open.IdentityServer.DynamicClientManagement.EntityFramework.DbContexts;
 using Open.IdentityServer.DynamicClientManagement.Models;
@@ -45,7 +44,6 @@ public class DynamicClientManagementEndpointLifecycleTests(WebApplicationFactory
         await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureLogging(logging => logging.ClearProviders())
             .ConfigureServices(services =>
         {
-            services.PostConfigure<DynamicClientManagementOptions>(options => options.EnableClientDeletion = true);
             services.AddSingleton(Mock.Of<ITelemetryService>());
             services.AddConfigurationDbContext(options => options.ConfigureDbContext = db => db.UseSqlite(configurationConnection));
             services.AddDynamicClientManagementStore();
@@ -96,7 +94,7 @@ public class DynamicClientManagementEndpointLifecycleTests(WebApplicationFactory
         var services = verificationScope.ServiceProvider;
         var tokenContext = services.GetRequiredService<DynamicClientManagementTokenDbContext>();
         var tokens = services.GetRequiredService<IDynamicClientManagementTokenStore>();
-        var (_, secondToken) = services.GetRequiredService<IRegistrationAccessTokenFactory>().Create(clientId);
+        var secondToken = services.GetRequiredService<IDynamicClientManagementTokenFactory>().Create(clientId).Record;
         await tokens.StoreAsync(secondToken, cancellationToken);
 
         if (failRevocation)

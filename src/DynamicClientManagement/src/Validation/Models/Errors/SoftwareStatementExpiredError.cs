@@ -3,5 +3,8 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that the software statement has expired.
+/// </summary>
 public sealed record SoftwareStatementExpiredError()
     : SoftwareStatementValidationError("Software Statement has expired.");

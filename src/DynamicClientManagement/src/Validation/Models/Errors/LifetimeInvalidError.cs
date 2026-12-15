@@ -3,5 +3,9 @@
 
 namespace Open.IdentityServer.DynamicClientManagement.Validation.Models.Errors;
 
+/// <summary>
+/// Indicates that a lifetime setting must be greater than zero.
+/// </summary>
+/// <param name="LifetimeName">The name of the invalid lifetime setting.</param>
 public sealed record LifetimeInvalidError(string LifetimeName)
     : ClientMetadataValidationError($"{LifetimeName} must be greater than zero.");
